@@ -778,9 +778,15 @@ function renderSidebar() {
   syncSideActions();
 }
 
+/* 搜索 / 取坐标进行中时，空状态首页面板让位，不遮挡地图与信息卡 */
+function auxActive() {
+  return !!(state.searchResult || state.searchMarker || state.pickMode || state.pickPoint || state.pickMarker
+    || !$('search-results').classList.contains('hidden'));
+}
+
 function updateEmptyState() {
   const empty = state.files.size === 0;
-  $('dropzone').classList.toggle('hidden', !empty);
+  $('dropzone').classList.toggle('hidden', !empty || auxActive());
   $('sidebar').classList.toggle('hidden', empty);
   document.body.classList.toggle('has-files', !empty);
   $('btn-clear').disabled = empty;
@@ -1139,8 +1145,8 @@ document.addEventListener('keydown', e => {
   // Esc 顺序：搜索结果列表 → 取坐标模式 → 拾取标记 → 搜索标记 → 取消地块选中
   if (!$('search-results').classList.contains('hidden')) { hideResults(); return; }
   if (state.pickMode) { setPickMode(false); return; }
-  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; state.pickPoint = null; return; }
-  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; state.searchResult = null; return; }
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; state.pickPoint = null; updateEmptyState(); return; }
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; state.searchResult = null; updateEmptyState(); return; }
   clearSelected();
 });
 
@@ -1287,19 +1293,37 @@ function parseCoordInput(input) {
   return finalizeCoord(a, b);
 }
 
-/* ---------- 镇村机构识别与关键词 ---------- */
-/* 输入以镇 / 乡 / 街道 / 村 / 社区结尾时，目标是镇政府和村委会等机构 POI */
+/* ---------- 镇村 / 行政区机构识别与关键词 ---------- */
+/* 输入以省 / 自治区 / 市 / 州 / 盟 / 县 / 区 / 旗 / 镇 / 乡 / 街道 / 村 / 社区结尾时，
+   目标是当地政府或村居机构 POI；admin 标记行政区（找不到机构时继续按普通地名搜索） */
 function orgKind(name) {
+  if (/社区$/.test(name)) return { kind: '居委会', suffixes: ['居民委员会', '居委会', ''] };
+  if (/村$/.test(name)) return { kind: '村委会', suffixes: ['村民委员会', '村委会', ''] };
+  if (/街道$/.test(name)) return { kind: '街道办', suffixes: ['办事处', ''] };
   if (/镇$/.test(name)) return { kind: '镇政府', suffixes: ['人民政府', ''] };
   if (/乡$/.test(name)) return { kind: '乡政府', suffixes: ['人民政府', ''] };
-  if (/街道$/.test(name)) return { kind: '街道办', suffixes: ['办事处', ''] };
-  if (/村$/.test(name)) return { kind: '村委会', suffixes: ['村民委员会', '村委会', ''] };
-  if (/社区$/.test(name)) return { kind: '居委会', suffixes: ['居民委员会', '居委会', ''] };
+  if (/特别行政区$/.test(name)) return { kind: '特区政府', suffixes: ['政府', ''], admin: true };
+  if (/自治区$/.test(name)) return { kind: '自治区人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/省$/.test(name)) return { kind: '省人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/自治州$/.test(name)) return { kind: '自治州人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/盟$/.test(name)) return { kind: '盟行政公署', suffixes: ['行政公署', ''], admin: true };
+  if (/市$/.test(name)) return { kind: '市人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/自治县$/.test(name)) return { kind: '自治县人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/县$/.test(name)) return { kind: '县人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/自治旗$/.test(name)) return { kind: '自治旗人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/旗$/.test(name)) return { kind: '旗人民政府', suffixes: ['人民政府', ''], admin: true };
+  if (/区$/.test(name)) return { kind: '区人民政府', suffixes: ['人民政府', ''], admin: true };
   return null;
 }
 
-const ORG_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)/;
-const ORG_END_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)[）)]?$/;
+const ORG_RE = /(人民政府|政府|行政公署|办事处|村民委员会|村委会|居民委员会|居委会)/;
+const ORG_END_RE = /(人民政府|政府|行政公署|办事处|村民委员会|村委会|居民委员会|居委会)[）)]?$/;
+
+/* 行政区结果校验：名称必须正好是本级政府（如 安吉县人民政府、锡林郭勒盟行政公署），
+   排除模糊匹配到的近名县市（「安吉县」→「吉县人民政府」）与驻外办事处（「广西壮族自治区人民政府驻北京办事处」） */
+function isGovName(raw, name) {
+  return name === raw + '人民政府' || name === raw + '政府' || name === raw + '行政公署';
+}
 
 /* 机构排序：
    1. 名称以机构名结尾（如 小汤山镇人民政府、余村村委会）最优先；名称含机构名次之；其他最后；
@@ -1312,12 +1336,14 @@ function rankOrg(list, raw, center) {
   const dist2 = r => center
     ? Math.pow((r.lng - center.lng) * Math.cos(center.lat * Math.PI / 180), 2) + Math.pow(r.lat - center.lat, 2)
     : 0;
+  const exactGov = r => (r.name === raw + '人民政府' || r.name === raw + '政府' || r.name === raw + '行政公署');
   const score = r => {
     let s = 0;
     if (ORG_END_RE.test(r.name)) s += 0;
     else if (ORG_RE.test(r.name)) s += 30;
     else s += 100;
     if (base && !r.name.startsWith(base)) s += 50;
+    if (exactGov(r)) s -= 20;
     if (r.name === raw) s -= 10;
     return s;
   };
@@ -1384,13 +1410,63 @@ async function tdtSearchNear(keyword) {
   return tdtSearch(keyword);
 }
 
-/* 镇村机构搜索：先用「文件名 + 机构后缀」查询（如 天荒坪镇人民政府），无结果再退回原名 */
+/* 机构搜索：先用「名称 + 机构后缀」查询（如 天荒坪镇人民政府、浙江省人民政府），无结果再退回原名；
+   行政区先用当前视野、无校验通过结果再搜全国，只保留正好是本级政府的结果 */
 async function searchOrg(raw, info) {
-  for (const suf of info.suffixes) {
-    const list = await tdtSearchNear(raw + suf);
-    if (list.length) return rankOrg(list, raw, viewBound() ? map.getCenter() : null);
+  if (!info.admin) {
+    for (const suf of info.suffixes) {
+      let list = [];
+      try { list = await tdtSearchNear(raw + suf); } catch (e) { continue; }
+      if (list.length) return rankOrg(list, raw, viewBound() ? map.getCenter() : null);
+    }
+    return [];
+  }
+  const sufs = info.suffixes.filter(Boolean);
+  for (const suf of sufs) {
+    const kw = raw + suf;
+    const bound = viewBound();
+    if (bound) {
+      let local = [];
+      try { local = await tdtSearch(kw, bound); } catch (e) { local = []; }
+      const validLocal = rankOrg(local, raw, map.getCenter()).filter(r => isGovName(raw, r.name));
+      if (validLocal.length) return validLocal;
+    }
+    let list = [];
+    try { list = await tdtSearch(kw); } catch (e) { list = []; }
+    const valid = rankOrg(list, raw, null).filter(r => isGovName(raw, r.name));
+    if (valid.length) return valid;
   }
   return [];
+}
+
+/* 天地图地理编码单点查询：返回坐标与是否为兴趣点（真实机构 POI） */
+async function tdtGeocodePoint(keyword) {
+  const ds = JSON.stringify({ keyWord: keyword });
+  const url = 'https://api.tianditu.gov.cn/geocoder?' + new URLSearchParams({ ds, tk: TIANDITU_TK }).toString();
+  let data = null;
+  try {
+    const res = await fetch(url);
+    data = await res.json().catch(() => null);
+  } catch (e) { data = null; }
+  const loc = data && data.location;
+  if (!loc) return null;
+  const lng = parseFloat(loc.lon), lat = parseFloat(loc.lat);
+  if (!isFinite(lng) || !isFinite(lat)) return null;
+  return { lng, lat, poi: loc.level === '兴趣点' };
+}
+
+/* 行政区机构兜底：POI 搜不到或模糊匹配到近名县市时，用天地图地理编码取政府坐标；
+   先查「名称 + 政府后缀」，只有命中兴趣点才采用（如 安吉县 → 安吉县人民政府）；
+   否则退回行政区划中心点（通常即政府驻地，如 长阳土家族自治县），避免模糊匹配到外县市 */
+async function geocodeGov(raw, info) {
+  const suf = info.suffixes.find(Boolean) || '';
+  const name = raw + suf;
+  const pt = await tdtGeocodePoint(name);
+  if (pt && pt.poi) return { name, addr: '', lng: pt.lng, lat: pt.lat, source: '天地图', bbox: null };
+  const center = await tdtGeocodePoint(raw);
+  if (center) return { name, addr: '行政区划中心点', lng: center.lng, lat: center.lat, source: '天地图', bbox: null };
+  if (pt) return { name, addr: '行政区划中心点', lng: pt.lng, lat: pt.lat, source: '天地图', bbox: null };
+  return null;
 }
 
 /* ---------- OpenStreetMap Nominatim（未配置 tk 时的普通地名兜底） ---------- */
@@ -1481,13 +1557,14 @@ function fallbackCopy(text, done) {
 function drawSearchMarker(fly) {
   if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
   const r = state.searchResult;
-  if (!r) return;
+  if (!r) { updateEmptyState(); return; }
   const pos = displayLatLng(r.lng, r.lat);
   const m = L.circleMarker(pos, {
     radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1
   }).addTo(map);
   m.bindPopup(() => makeAuxCard(r), auxPopupOpts()).openPopup();
   state.searchMarker = m;
+  updateEmptyState();
   if (!fly) return;
   if (r.fit) {
     const sw = displayLatLng(r.fit[0], r.fit[1]);
@@ -1529,7 +1606,7 @@ function locateCoord(c) {
 function drawPickMarker() {
   if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; }
   const p = state.pickPoint;
-  if (!p) return;
+  if (!p) { updateEmptyState(); return; }
   const rec = {
     name: '坐标拾取',
     rows: [['经度', p.lng.toFixed(6)], ['纬度', p.lat.toFixed(6)], ['坐标系', 'WGS84']],
@@ -1543,6 +1620,7 @@ function drawPickMarker() {
   }).addTo(map);
   m.bindPopup(() => makeAuxCard(rec), auxPopupOpts()).openPopup();
   state.pickMarker = m;
+  updateEmptyState();
 }
 
 function pickAt(latlng) {
@@ -1562,6 +1640,7 @@ function setPickMode(on) {
   document.body.classList.toggle('picking', state.pickMode);
   btn.textContent = state.pickMode ? '取坐标中…' : '取坐标';
   if (state.pickMode) hideResults();
+  updateEmptyState();
 }
 
 /* 底图切换后按新坐标系重画搜索 / 拾取标记 */
@@ -1578,6 +1657,7 @@ const resultsEl = $('search-results');
 function hideResults() {
   resultsEl.classList.add('hidden');
   resultsEl.innerHTML = '';
+  updateEmptyState();
 }
 
 function showResults(list) {
@@ -1600,6 +1680,7 @@ function showResults(list) {
     resultsEl.appendChild(item);
   });
   resultsEl.classList.remove('hidden');
+  updateEmptyState();
 }
 
 function showResultTip(text) {
@@ -1609,6 +1690,7 @@ function showResultTip(text) {
   tip.textContent = text;
   resultsEl.appendChild(tip);
   resultsEl.classList.remove('hidden');
+  updateEmptyState();
 }
 
 async function runSearch() {
@@ -1633,24 +1715,38 @@ async function runSearch() {
   const org = orgKind(raw);
   btnSearch.disabled = true;
   try {
-    // 2) 镇村名：定位到镇政府 / 村委会等机构 POI（需要天地图 tk）
+    // 2) 镇村名 / 省市县等行政区：定位到当地政府或村居机构 POI（需要天地图 tk）
     if (org) {
       if (!TIANDITU_TK) {
-        toast('镇村名搜索需要天地图 tk：请把浏览器端 tk 填入 config.js 并刷新页面', true);
+        toast('镇村与省市县机构搜索需要天地图 tk：请把浏览器端 tk 填入 config.js 并刷新页面', true);
         return;
       }
       showResultTip('正在搜索「' + raw + '」的' + org.kind + '…');
       const list = await searchOrg(raw, org);
       if (seq !== state.seq) return;
       hideResults();
-      if (!list.length) {
+      if (list.length) {
+        locateResult(list[0]);
+        toast('已定位到：' + list[0].name);
+        if (list.length > 1) showResults(list.slice(0, 5)); // 多条候选：可点选切换同名政府 / 镇村
+        return;
+      }
+      if (org.admin) {
+        // 行政区 POI 未命中：用天地图地理编码取政府驻地，避免模糊匹配偏到别的县市
+        showResultTip('正在查询「' + raw + '」的' + org.kind + '…');
+        const g = await geocodeGov(raw, org);
+        if (seq !== state.seq) return;
+        hideResults();
+        if (g) {
+          locateResult(g);
+          toast('已定位到：' + g.name);
+          return;
+        }
+        // 仍无结果：不报错，继续走普通地名搜索
+      } else {
         toast('未找到「' + raw + '」的' + org.kind + '，可加上县名再试（如：安吉县' + raw + '）', true);
         return;
       }
-      locateResult(list[0]);
-      toast('已定位到：' + list[0].name);
-      if (list.length > 1) showResults(list.slice(0, 5)); // 多条候选：可点选切换同名镇村
-      return;
     }
 
     // 3) 普通地名：有 tk 先用天地图，否则用 Nominatim
@@ -1704,4 +1800,4 @@ applyTiles();
 renderSidebar();
 
 /* 浏览器自动化测试钩子 */
-window.__kml = { state, map, applyTiles, rerenderFeatures, setSelected, clearSelected, applyVisibility, matchesFilter, flyToFeature, displayGeom, wgs84ToGcj02, gcj02ToWgs84, sidebarFaces, applyAllChecked, descFields, buildCsv, exportCsv, parseCoordInput, orgKind, rankOrg, viewBound, tdtSearch, tdtSearchNear, searchOrg, locateResult, locateCoord, pickAt, setPickMode, runSearch };
+window.__kml = { state, map, applyTiles, rerenderFeatures, setSelected, clearSelected, applyVisibility, matchesFilter, flyToFeature, displayGeom, wgs84ToGcj02, gcj02ToWgs84, sidebarFaces, applyAllChecked, descFields, buildCsv, exportCsv, parseCoordInput, orgKind, isGovName, rankOrg, viewBound, tdtSearch, tdtSearchNear, searchOrg, tdtGeocodePoint, geocodeGov, locateResult, locateCoord, pickAt, setPickMode, runSearch };
