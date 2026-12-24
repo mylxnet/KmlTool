@@ -45,6 +45,10 @@
 - `config.example.js` 注释补充：tk 需勾选地名搜索服务，镇村名搜索与天地图注记共用 `tiandituTk`
 - 版本号同步至 v1.1.0（title、署名、静态资源查询串）；新增 `doc/PLAN-search-coord.md` 方案文档，演示文件 `demo/` 保留供对照
 
+**发布**
+
+- 提交 `5c6ef29` 推送 main（28 文件 +3644/−38），annotated tag v1.1.0 触发 Actions run 51508979665（Build and Push to ACR #6），结论 success；工作流按标签推送 `kml-viewer:v1.1.0` 与 `kml-viewer:latest`（ACR 为私有仓库，本机无拉取凭据，未单独回读 digest）
+
 ### v1.0.16（2026-11-25）
 
 **新增 / 调整**

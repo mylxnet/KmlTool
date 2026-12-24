@@ -2,7 +2,7 @@
 
 ## 当前版本
 
-v1.1.0（2026-12-24），本地完成，待确认后打标签发布（上一发布版本 v1.0.16：commit `4ef7ee5` → main，annotated tag v1.0.16，Actions run 45615388535 成功，ACR 产出 `v1.0.16` + `latest`，digest `sha256:ed01e300…`）
+v1.1.0（2026-12-24），已发布：commit `5c6ef29` → main，annotated tag v1.1.0，Actions run 51508979665 成功（Build and Push to ACR #6），工作流推送 ACR `v1.1.0` + `latest`（上一版本 v1.0.16：commit `4ef7ee5`，run 45615388535，digest `sha256:ed01e300…`）
 
 ## 已完成功能
 
@@ -24,7 +24,7 @@ v1.1.0（2026-12-24），本地完成，待确认后打标签发布（上一发�
 - 首页半透明主题面板「卫星图 KML 定位查询」+ 署名，无选择文件按钮（工具条上传或拖拽）；标题默认通用，`config.js` 的 `siteName` 可前置自用站点名
 - 清空复位：移除全部图层后地图平滑飞回初始全球视野（`HOME_VIEW` `[34,108]` 4 级），首页主题面板重现；底图/注记/单位偏好保留
 - Docker / ACR 部署：`deploy/Dockerfile`（nginx:1.27-alpine）+ `nginx.conf` + `docker-compose.yml` + 构建/推送脚本（PowerShell / sh），部署手册见 `doc/DEPLOY.md` 方式四
-- GitHub Actions 自动发布：`.github/workflows/acr.yml`，推送 `v*` 标签自动构建并推送到 ACR（Secrets：ACR_REGISTRY / ACR_NAMESPACE / ACR_USERNAME / ACR_PASSWORD / TIANDITU_TK；v1.0.16 实跑成功 run 45615388535，digest `sha256:ed01e300…`（v1.0.15 为 run 45606055300、digest `sha256:57b0bc3c…`；v1.0.14 为 run 45591544304、digest `sha256:a8d80047…`），ACR 现有 v1.0.11、v1.0.12、v1.0.14、v1.0.15、v1.0.16、latest，关闭 provenance/sbom 以兼容 ACR）
+- GitHub Actions 自动发布：`.github/workflows/acr.yml`，推送 `v*` 标签自动构建并推送到 ACR（Secrets：ACR_REGISTRY / ACR_NAMESPACE / ACR_USERNAME / ACR_PASSWORD / TIANDITU_TK；v1.1.0 实跑成功 run 51508979665，工作流推送 `v1.1.0` + `latest`；v1.0.16 为 run 45615388535、digest `sha256:ed01e300…`（v1.0.15 为 run 45606055300、digest `sha256:57b0bc3c…`；v1.0.14 为 run 45591544304、digest `sha256:a8d80047…`），ACR 现有 v1.0.11、v1.0.12、v1.0.14、v1.0.15、v1.0.16、v1.1.0、latest，关闭 provenance/sbom 以兼容 ACR）
 - tk 外置：源码不含天地图 tk，本地 `config.js`（不入库）提供，新增 `config.example.js` 模板
 - 地图搜索定位（v1.1.0）：顶栏搜索框自动判断经纬度 / 地名；经纬度支持十进制、经度纬度标识、度分秒 + NSEW；镇 / 乡 / 街道 / 村 / 社区名用天地图地名搜索 V2.0 拼接「人民政府 / 办事处 / 村民委员会（村委会）/ 居民委员会（居委会）」并排序，定位到机构 POI；先搜当前视野再搜全国；同名候选列地址供点选；搜索后统一飞到 16 级；无 tk 时镇村名提示需配置，普通地名回退 Nominatim
 - 点击地图取坐标（v1.1.0）：「取坐标」开启后点地图放红色标记 + 卡片（WGS84 经度 / 纬度 / 坐标系 / 底图说明 / 复制），高德 / 腾讯底图迭代反算为 WGS84；搜索 / 拾取标记底图切换重画、清空一并移除；Esc 顺序：候选列表 → 取坐标模式 → 拾取标记 → 搜索标记 → 取消地块选中
