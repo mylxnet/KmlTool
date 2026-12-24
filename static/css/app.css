@@ -260,3 +260,40 @@ body {
 @media (pointer: coarse) {
   .leaflet-control-zoom, .leaflet-control-scale { display: none; }
 }
+
+/* ---------- 搜索定位 + 取坐标（v1.1.0 新增） ---------- */
+.search-wrap { position: relative; display: flex; gap: 6px; flex: 0 1 420px; min-width: 0; }
+#search-input {
+  flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  font-family: inherit; font-size: 13px; color: var(--text); background: #fff; outline: none;
+}
+#search-input:focus { border-color: var(--primary); }
+#btn-search { padding: 8px 12px; }
+#btn-pick.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+#search-results {
+  position: absolute; top: 44px; left: 0; right: 0; z-index: 1100;
+  background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.sr-item { padding: 9px 12px; cursor: pointer; border-bottom: 1px solid #f0f1f3; }
+.sr-item:last-child { border-bottom: 0; }
+.sr-item:hover { background: var(--hover); }
+.sr-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.sr-addr { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-tip { padding: 9px 12px; font-size: 12px; color: var(--muted); }
+body.picking #map, body.picking .leaflet-grab { cursor: crosshair; }
+
+.popup-wide .leaflet-popup-content { min-width: 250px; }
+.pp-note { margin-top: 6px; font-size: 11px; color: rgba(255, 255, 255, 0.55); line-height: 1.5; word-break: break-word; }
+.pp-actions { margin-top: 8px; display: flex; gap: 8px; }
+.pp-btn {
+  padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent; color: #fff; font-family: inherit; font-size: 12px; cursor: pointer;
+}
+.pp-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+@media (max-width: 768px) {
+  .search-wrap { order: 5; flex: 1 1 100%; }
+  #search-results { max-height: 50vh; overflow-y: auto; }
+  body.picking #toast { bottom: calc(46vh + 20px); }
+}

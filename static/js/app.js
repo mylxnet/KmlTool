@@ -32,11 +32,17 @@ const PALETTE = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1
 const state = {
   files: new Map(), // id -> { id, name, group, features: [] }
   nextId: 1,
-  unit: localStorage.getItem('kmlUnit') || 'ha',
+  unit: localStorage.getItem('kmlUnit') || 'm2',
   basemap: localStorage.getItem('kmlBasemap') || 'esri', // esri | tdt | gaode | gaode-vec | qq
   labels: localStorage.getItem('kmlLabels') || (TIANDITU_TK ? 'tdt' : 'esri'), // off | esri | tdt
   filter: '', // 筛选关键词（小写、已 trim）
-  selected: null // 当前选中的要素记录
+  selected: null, // 当前选中的要素记录
+  pickMode: false, // 取坐标模式
+  searchMarker: null, // 搜索标记（蓝色）
+  pickMarker: null, // 拾取标记（红色）
+  searchResult: null, // 当前搜索结果的 WGS84 坐标与卡片内容
+  pickPoint: null, // 当前拾取点的 WGS84 坐标
+  seq: 0 // 搜索序号，防止旧请求覆盖新结果
 };
 
 const $ = id => document.getElementById(id);
@@ -211,10 +217,10 @@ function fmtArea(m2, unit) {
   if (m2 == null) return '—';
   let v, suffix;
   switch (unit) {
-    case 'm2': v = m2; suffix = '平方米'; break;
+    case 'ha': v = m2 / 1e4; suffix = '公顷'; break;
     case 'mu': v = m2 / 666.6667; suffix = '亩'; break;
     case 'km2': v = m2 / 1e6; suffix = '平方公里'; break;
-    default: v = m2 / 1e4; suffix = '公顷';
+    default: v = m2; suffix = '平方米';
   }
   return `${NUM.format(v)} ${suffix}`;
 }
@@ -1095,6 +1101,7 @@ basemapSel.addEventListener('change', e => {
   applyTiles();
   rerenderFeatures();
   syncLabelsHint();
+  refreshAuxMarkers(); // 搜索 / 拾取标记按新底图坐标系重画
 });
 
 const tdtOption = [...labelsSel.options].find(o => o.value === 'tdt');
@@ -1122,8 +1129,20 @@ checkAll.addEventListener('change', () => applyAllChecked(checkAll.checked));
 $('btn-export-csv').addEventListener('click', exportCsv);
 
 /* 取消选中：点地图空白处或按 Esc */
-map.on('click', () => clearSelected());
-document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelected(); });
+map.on('click', e => {
+  if (state.pickMode) { pickAt(e.latlng); return; }
+  hideResults();
+  clearSelected();
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  // Esc 顺序：搜索结果列表 → 取坐标模式 → 拾取标记 → 搜索标记 → 取消地块选中
+  if (!$('search-results').classList.contains('hidden')) { hideResults(); return; }
+  if (state.pickMode) { setPickMode(false); return; }
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; state.pickPoint = null; return; }
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; state.searchResult = null; return; }
+  clearSelected();
+});
 
 const fileInput = $('file-input');
 $('btn-upload').addEventListener('click', () => fileInput.click());
@@ -1138,6 +1157,12 @@ $('btn-clear').addEventListener('click', () => {
   state.selected = null;
   state.filter = '';
   filterInput.value = '';
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
+  state.searchResult = null;
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; }
+  state.pickPoint = null;
+  if (state.pickMode) setPickMode(false);
+  hideResults();
   map.closePopup();
   renderSidebar();
   map.flyTo(HOME_VIEW.center, HOME_VIEW.zoom, { animate: true, duration: 0.8 });
@@ -1166,9 +1191,517 @@ window.addEventListener('drop', e => {
   if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
 });
 
+/* ================= 搜索定位与坐标拾取（v1.1.0 新增） ================= */
+
+/* GCJ-02 → WGS84：迭代反变换，误差小于 1 厘米 */
+function gcj02ToWgs84(lng, lat) {
+  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lng, lat];
+  let wLng = lng, wLat = lat;
+  for (let i = 0; i < 8; i++) {
+    const g = wgs84ToGcj02(wLng, wLat);
+    const dLng = g[0] - lng, dLat = g[1] - lat;
+    wLng -= dLng; wLat -= dLat;
+    if (Math.abs(dLng) < 1e-9 && Math.abs(dLat) < 1e-9) break;
+  }
+  return [wLng, wLat];
+}
+
+/* WGS84 坐标 → 当前底图显示坐标（高德 / 腾讯底图需转 GCJ-02） */
+function displayLatLng(lng, lat) {
+  const c = isGcjBasemap() ? wgs84ToGcj02(lng, lat) : [lng, lat];
+  return L.latLng(c[1], c[0]);
+}
+
+/* ---------- 经纬度识别 ---------- */
+const COORD_NUM_RE = /\d+(?:\.\d+)?/g;
+
+function normalizeCoordText(s) {
+  return String(s)
+    .replace(/[\uFF10-\uFF19]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[，、；]/g, ',')
+    .replace(/[：]/g, ':')
+    .replace(/[°º]/g, '°')
+    .replace(/[′’']/g, "'")
+    .replace(/[″”"]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function finalizeCoord(lng, lat) {
+  if (!isFinite(lng) || !isFinite(lat)) return null;
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return null;
+  return { lng, lat };
+}
+
+/* 输入文本 → { lng, lat } 或 null（null 表示不是坐标，按地名搜索） */
+function parseCoordInput(input) {
+  if (!input) return null;
+  let text = normalizeCoordText(input);
+
+  // 1) 带经度 / 纬度标识：lng:116.39 lat:39.9 或 经度 116.39 纬度 39.9
+  const mLng = text.match(/(?:经度|lng|lon|longitude)\s*[:=]?\s*(-?\d+(?:\.\d+)?)/i);
+  const mLat = text.match(/(?:纬度|lat|latitude)\s*[:=]?\s*(-?\d+(?:\.\d+)?)/i);
+  if (mLng && mLat) return finalizeCoord(parseFloat(mLng[1]), parseFloat(mLat[1]));
+
+  // 2) 带半球字母（N/S/E/W）：支持 DMS 与十进制，字母可在数字前或后
+  if (/[NSEW]/i.test(text)) {
+    let lng = null, lat = null;
+    const re = /([^NSEW]*?)\s*([NSEW])\s*/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      let numPart = m[1];
+      const hemi = m[2].toUpperCase();
+      if (!numPart.trim()) {
+        // 字母在前（如 N39.907）：取后面到下一个字母前的数字段
+        const rest = text.slice(re.lastIndex);
+        const stop = rest.search(/[NSEW]/i);
+        const chunk = stop >= 0 ? rest.slice(0, stop) : rest;
+        numPart = chunk;
+        re.lastIndex += chunk.length;
+      }
+      const nums = (numPart.match(COORD_NUM_RE) || []).map(Number);
+      if (!nums.length) continue;
+      const val = nums[0] + (nums[1] || 0) / 60 + (nums[2] || 0) / 3600;
+      if (hemi === 'E' || hemi === 'W') lng = hemi === 'W' ? -val : val;
+      else lat = hemi === 'S' ? -val : val;
+    }
+    return finalizeCoord(lng, lat);
+  }
+
+  // 3) 纯数字：只能有 2 个
+  const nums = (text.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+
+  if (nums.length !== 2) return null;
+  const [a, b] = nums;
+  if (Math.abs(a) > 180 || Math.abs(b) > 180) return null;
+
+  // 顺序判断：有一个超过 90 → 它是经度
+  if (Math.abs(a) > 90 && Math.abs(b) <= 90) return finalizeCoord(a, b);
+  if (Math.abs(b) > 90 && Math.abs(a) <= 90) return finalizeCoord(b, a);
+  // 都在 90 内：按中国范围判断
+  const aInLng = Math.abs(a) >= 73 && Math.abs(a) <= 136;
+  const bInLng = Math.abs(b) >= 73 && Math.abs(b) <= 136;
+  if (aInLng && !bInLng) return finalizeCoord(a, b);
+  if (bInLng && !aInLng) return finalizeCoord(b, a);
+  // 默认「经度, 纬度」
+  return finalizeCoord(a, b);
+}
+
+/* ---------- 镇村机构识别与关键词 ---------- */
+/* 输入以镇 / 乡 / 街道 / 村 / 社区结尾时，目标是镇政府和村委会等机构 POI */
+function orgKind(name) {
+  if (/镇$/.test(name)) return { kind: '镇政府', suffixes: ['人民政府', ''] };
+  if (/乡$/.test(name)) return { kind: '乡政府', suffixes: ['人民政府', ''] };
+  if (/街道$/.test(name)) return { kind: '街道办', suffixes: ['办事处', ''] };
+  if (/村$/.test(name)) return { kind: '村委会', suffixes: ['村民委员会', '村委会', ''] };
+  if (/社区$/.test(name)) return { kind: '居委会', suffixes: ['居民委员会', '居委会', ''] };
+  return null;
+}
+
+const ORG_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)/;
+const ORG_END_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)[）)]?$/;
+
+/* 机构排序：
+   1. 名称以机构名结尾（如 小汤山镇人民政府、余村村委会）最优先；名称含机构名次之；其他最后；
+   2. 同级时名称以去掉结尾的镇村名开头优先；
+   3. 再按离当前视野中心近的优先（仅在看局部视野时有意义）；
+   4. 最后保持接口返回顺序。
+   有机构名结果时只返回机构名结果，候选列表更干净。 */
+function rankOrg(list, raw, center) {
+  const base = raw.replace(/(镇|乡|街道|村|社区)$/, '');
+  const dist2 = r => center
+    ? Math.pow((r.lng - center.lng) * Math.cos(center.lat * Math.PI / 180), 2) + Math.pow(r.lat - center.lat, 2)
+    : 0;
+  const score = r => {
+    let s = 0;
+    if (ORG_END_RE.test(r.name)) s += 0;
+    else if (ORG_RE.test(r.name)) s += 30;
+    else s += 100;
+    if (base && !r.name.startsWith(base)) s += 50;
+    if (r.name === raw) s -= 10;
+    return s;
+  };
+  const ranked = list
+    .map((r, i) => ({ r, s: score(r), d: dist2(r), i }))
+    .sort((a, b) => (a.s - b.s) || (a.d - b.d) || (a.i - b.i))
+    .map(x => x.r);
+  const orgs = ranked.filter(r => ORG_RE.test(r.name));
+  return orgs.length ? orgs : ranked;
+}
+
+/* 当前地图视野范围 "minx,miny,maxx,maxy"，用于先搜当前视野内的同名镇村；
+   视野太大（如全国视图）时返回 null，直接全国搜索 */
+function viewBound() {
+  const b = map.getBounds();
+  const west = Math.max(-180, b.getWest()), east = Math.min(180, b.getEast());
+  const south = Math.max(-90, b.getSouth()), north = Math.min(90, b.getNorth());
+  if (!(east > west) || !(north > south)) return null;
+  if (east - west > 20 || north - south > 15) return null;
+  return [west, south, east, north].map(v => v.toFixed(6)).join(',');
+}
+
+/* ---------- 天地图地名搜索 V2.0（镇村名 / 普通地名的首选来源） ---------- */
+async function tdtSearch(keyword, bound) {
+  const postStr = JSON.stringify({
+    keyWord: keyword,
+    mapBound: bound || '-180,-90,180,90',
+    level: 12,
+    queryType: 1, // 普通搜索：返回 POI（含镇政府、村委会、居委会等）
+    start: 0,
+    count: 10
+  });
+  const url = 'https://api.tianditu.gov.cn/v2/search?' + new URLSearchParams({
+    postStr, type: 'query', tk: TIANDITU_TK
+  }).toString();
+  let res;
+  try { res = await fetch(url); } catch (e) { throw new Error('天地图地名搜索网络错误'); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !Array.isArray(data.pois)) {
+    const msg = data && (data.msg || (data.status && data.status.infocode)) || ('HTTP ' + res.status);
+    throw new Error('天地图地名搜索失败：' + msg);
+  }
+  return data.pois.map(p => {
+    const parts = String(p.lonlat || '').split(',').map(Number);
+    const addr = [p.address, p.county, p.city, p.province].filter((v, i, a) => v && a.indexOf(v) === i).join(' ');
+    return {
+      name: String(p.name || '').trim(),
+      addr,
+      lng: parts[0],
+      lat: parts[1],
+      source: '天地图',
+      bbox: null
+    };
+  }).filter(r => r.name && isFinite(r.lng) && isFinite(r.lat));
+}
+
+/* 先搜当前视野范围，视野内无结果再全国搜索（同名镇村时优先本地） */
+async function tdtSearchNear(keyword) {
+  const bound = viewBound();
+  if (bound) {
+    const list = await tdtSearch(keyword, bound);
+    if (list.length) return list;
+  }
+  return tdtSearch(keyword);
+}
+
+/* 镇村机构搜索：先用「文件名 + 机构后缀」查询（如 天荒坪镇人民政府），无结果再退回原名 */
+async function searchOrg(raw, info) {
+  for (const suf of info.suffixes) {
+    const list = await tdtSearchNear(raw + suf);
+    if (list.length) return rankOrg(list, raw, viewBound() ? map.getCenter() : null);
+  }
+  return [];
+}
+
+/* ---------- OpenStreetMap Nominatim（未配置 tk 时的普通地名兜底） ---------- */
+async function geocodeName(q) {
+  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=zh-CN&q=' + encodeURIComponent(q);
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('地名服务返回 ' + res.status);
+  const list = await res.json();
+  return list.map(it => ({
+    name: it.name || String(it.display_name || '').split(',')[0],
+    addr: it.display_name || '',
+    lng: parseFloat(it.lon),
+    lat: parseFloat(it.lat),
+    source: 'OpenStreetMap',
+    bbox: it.boundingbox
+  }));
+}
+
+/* ---------- 搜索 / 拾取信息卡、标记与定位 ---------- */
+function auxPopupOpts() {
+  const mobile = isMobileView();
+  const th = Math.round($('toolbar').getBoundingClientRect().height) || 56;
+  return {
+    className: 'pp-card popup-wide',
+    maxWidth: mobile ? Math.max(240, window.innerWidth - 56) : 340,
+    autoPan: true, keepInView: true,
+    autoPanPaddingTopLeft: mobile ? L.point(12, th + 12) : L.point(330, 72),
+    autoPanPaddingBottomRight: mobile ? L.point(12, sheetHeight() + 16) : L.point(12, 56)
+  };
+}
+
+function makeAuxCard(rec) {
+  const el = document.createElement('div');
+  el.className = 'pp';
+  const title = document.createElement('div');
+  title.className = 'pp-title';
+  title.textContent = rec.name;
+  el.appendChild(title);
+  const grid = document.createElement('div');
+  grid.className = 'pp-grid';
+  rec.rows.forEach(([k, v]) => {
+    const ks = document.createElement('span'); ks.className = 'k'; ks.textContent = k;
+    const vs = document.createElement('span'); vs.textContent = v;
+    grid.append(ks, vs);
+  });
+  el.appendChild(grid);
+  if (rec.note) {
+    const n = document.createElement('div');
+    n.className = 'pp-note';
+    n.textContent = rec.note;
+    el.appendChild(n);
+  }
+  if (rec.copy) {
+    const actions = document.createElement('div');
+    actions.className = 'pp-actions';
+    const btnCopy = document.createElement('button');
+    btnCopy.type = 'button';
+    btnCopy.className = 'pp-btn';
+    btnCopy.textContent = '复制经纬度';
+    btnCopy.addEventListener('click', () => copyText(rec.copy));
+    actions.appendChild(btnCopy);
+    el.appendChild(actions);
+  }
+  return el;
+}
+
+function copyText(text) {
+  const done = () => toast('已复制：' + text);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else fallbackCopy(text, done);
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  if (ok) done(); else toast('复制失败，请手动选中坐标复制', true);
+}
+
+/* 搜索标记：坐标始终按 WGS84 保存，按当前底图转换显示位置；搜索后统一飞到 16 级 */
+function drawSearchMarker(fly) {
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
+  const r = state.searchResult;
+  if (!r) return;
+  const pos = displayLatLng(r.lng, r.lat);
+  const m = L.circleMarker(pos, {
+    radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1
+  }).addTo(map);
+  m.bindPopup(() => makeAuxCard(r), auxPopupOpts()).openPopup();
+  state.searchMarker = m;
+  if (!fly) return;
+  if (r.fit) {
+    const sw = displayLatLng(r.fit[0], r.fit[1]);
+    const ne = displayLatLng(r.fit[2], r.fit[3]);
+    map.flyToBounds(L.latLngBounds(sw, ne), boundsOptions({ maxZoom: Math.min(15, currentMaxZoom()), padding: [30, 30] }));
+  } else {
+    map.flyTo(centerForVisibleMap(pos), 16);
+  }
+}
+
+function locateResult(r) {
+  const note = [r.addr, r.source === 'OpenStreetMap' ? '地名数据 © OpenStreetMap 贡献者'
+    : r.source === '天地图' ? '地名数据 © 天地图' : ''].filter(Boolean).join('　—　');
+  let fit = null;
+  if (r.bbox) {
+    const span = Math.max(Math.abs(+r.bbox[1] - +r.bbox[0]), Math.abs(+r.bbox[3] - +r.bbox[2]));
+    if (span > 0.02) fit = [+r.bbox[2], +r.bbox[0], +r.bbox[3], +r.bbox[1]]; // 西, 南, 东, 北
+  }
+  state.searchResult = {
+    lng: r.lng, lat: r.lat, fit,
+    name: r.name,
+    rows: [['经度', r.lng.toFixed(6)], ['纬度', r.lat.toFixed(6)], ['来源', r.source || '手动输入']],
+    note
+  };
+  drawSearchMarker(true);
+}
+
+function locateCoord(c) {
+  state.searchResult = {
+    lng: c.lng, lat: c.lat, fit: null,
+    name: '坐标定位',
+    rows: [['经度', c.lng.toFixed(6)], ['纬度', c.lat.toFixed(6)], ['来源', '手动输入']],
+    note: '按 WGS84 坐标处理，与 KML 坐标一致；高德 / 腾讯底图已自动纠偏显示。'
+  };
+  drawSearchMarker(true);
+}
+
+/* 拾取标记：红色，卡片显示 WGS84 坐标并可复制；高德 / 腾讯底图反算为 WGS84 */
+function drawPickMarker() {
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; }
+  const p = state.pickPoint;
+  if (!p) return;
+  const rec = {
+    name: '坐标拾取',
+    rows: [['经度', p.lng.toFixed(6)], ['纬度', p.lat.toFixed(6)], ['坐标系', 'WGS84']],
+    note: isGcjBasemap()
+      ? '当前为高德 / 腾讯底图（GCJ-02），已反算为 WGS84，与 KML 坐标一致。'
+      : '当前底图为 WGS84 体系，直接读取。',
+    copy: p.lng.toFixed(6) + ', ' + p.lat.toFixed(6)
+  };
+  const m = L.circleMarker(displayLatLng(p.lng, p.lat), {
+    radius: 7, color: '#fff', weight: 2, fillColor: '#e53935', fillOpacity: 1
+  }).addTo(map);
+  m.bindPopup(() => makeAuxCard(rec), auxPopupOpts()).openPopup();
+  state.pickMarker = m;
+}
+
+function pickAt(latlng) {
+  let wLng = latlng.lng, wLat = latlng.lat;
+  if (isGcjBasemap()) {
+    const w = gcj02ToWgs84(latlng.lng, latlng.lat);
+    wLng = w[0]; wLat = w[1];
+  }
+  state.pickPoint = { lng: wLng, lat: wLat };
+  drawPickMarker();
+}
+
+function setPickMode(on) {
+  state.pickMode = !!on;
+  const btn = $('btn-pick');
+  btn.classList.toggle('active', state.pickMode);
+  document.body.classList.toggle('picking', state.pickMode);
+  btn.textContent = state.pickMode ? '取坐标中…' : '取坐标';
+  if (state.pickMode) hideResults();
+}
+
+/* 底图切换后按新坐标系重画搜索 / 拾取标记 */
+function refreshAuxMarkers() {
+  if (state.searchResult) drawSearchMarker(false);
+  if (state.pickPoint) drawPickMarker();
+}
+
+/* ---------- 搜索流程与结果列表 ---------- */
+const searchInput = $('search-input');
+const btnSearch = $('btn-search');
+const resultsEl = $('search-results');
+
+function hideResults() {
+  resultsEl.classList.add('hidden');
+  resultsEl.innerHTML = '';
+}
+
+function showResults(list) {
+  resultsEl.innerHTML = '';
+  list.forEach(r => {
+    const item = document.createElement('div');
+    item.className = 'sr-item';
+    const nm = document.createElement('div');
+    nm.className = 'sr-name';
+    nm.textContent = r.name;
+    const ad = document.createElement('div');
+    ad.className = 'sr-addr';
+    ad.textContent = r.addr || '';
+    item.append(nm, ad);
+    item.addEventListener('click', () => {
+      hideResults();
+      locateResult(r);
+      toast('已定位到：' + r.name);
+    });
+    resultsEl.appendChild(item);
+  });
+  resultsEl.classList.remove('hidden');
+}
+
+function showResultTip(text) {
+  resultsEl.innerHTML = '';
+  const tip = document.createElement('div');
+  tip.className = 'sr-tip';
+  tip.textContent = text;
+  resultsEl.appendChild(tip);
+  resultsEl.classList.remove('hidden');
+}
+
+async function runSearch() {
+  const raw = searchInput.value.trim();
+  if (!raw) { toast('请输入地名或经纬度', true); return; }
+  const seq = ++state.seq;
+  hideResults();
+
+  // 1) 经纬度：不联网，直接定位
+  const coord = parseCoordInput(raw);
+  if (coord) {
+    locateCoord(coord);
+    toast(`已定位到坐标：经度 ${coord.lng.toFixed(6)}，纬度 ${coord.lat.toFixed(6)}`);
+    return;
+  }
+  // 看起来像数字但解析失败：提示格式问题，不当成地名请求
+  if (/^[-+\d\s.,;°'"NSEWlnglat:经度纬]+$/i.test(normalizeCoordText(raw)) && /\d/.test(raw)) {
+    toast('坐标格式不正确，请检查经度（−180–180）与纬度（−90–90）', true);
+    return;
+  }
+
+  const org = orgKind(raw);
+  btnSearch.disabled = true;
+  try {
+    // 2) 镇村名：定位到镇政府 / 村委会等机构 POI（需要天地图 tk）
+    if (org) {
+      if (!TIANDITU_TK) {
+        toast('镇村名搜索需要天地图 tk：请把浏览器端 tk 填入 config.js 并刷新页面', true);
+        return;
+      }
+      showResultTip('正在搜索「' + raw + '」的' + org.kind + '…');
+      const list = await searchOrg(raw, org);
+      if (seq !== state.seq) return;
+      hideResults();
+      if (!list.length) {
+        toast('未找到「' + raw + '」的' + org.kind + '，可加上县名再试（如：安吉县' + raw + '）', true);
+        return;
+      }
+      locateResult(list[0]);
+      toast('已定位到：' + list[0].name);
+      if (list.length > 1) showResults(list.slice(0, 5)); // 多条候选：可点选切换同名镇村
+      return;
+    }
+
+    // 3) 普通地名：有 tk 先用天地图，否则用 Nominatim
+    if (TIANDITU_TK) {
+      showResultTip('正在搜索「' + raw + '」…');
+      let list = [];
+      try {
+        list = await tdtSearchNear(raw);
+      } catch (e) {
+        list = [];
+      }
+      if (seq !== state.seq) return;
+      if (list.length) {
+        const exact = r => (r.name === raw ? 0 : 1);
+        list.sort((a, b) => exact(a) - exact(b));
+        hideResults();
+        locateResult(list[0]);
+        toast('已定位到：' + list[0].name);
+        if (list.length > 1) showResults(list.slice(0, 5));
+        return;
+      }
+    }
+    showResultTip('正在搜索「' + raw + '」…');
+    const list = await geocodeName(raw);
+    if (seq !== state.seq) return;
+    hideResults();
+    if (!list.length) {
+      toast('未找到「' + raw + '」，请尝试更完整的名称（如：县名 + 镇名 + 村名）', true);
+      return;
+    }
+    locateResult(list[0]);
+    toast('已定位到：' + list[0].name);
+    if (list.length > 1) showResults(list.slice(0, 5));
+  } catch (err) {
+    if (seq !== state.seq) return;
+    hideResults();
+    toast((err && err.message) || '搜索失败：网络错误', true);
+  } finally {
+    btnSearch.disabled = false;
+  }
+}
+
+btnSearch.addEventListener('click', runSearch);
+searchInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); runSearch(); }
+});
+$('btn-pick').addEventListener('click', () => setPickMode(!state.pickMode));
+
 /* ================= 初始化 ================= */
 applyTiles();
 renderSidebar();
 
 /* 浏览器自动化测试钩子 */
-window.__kml = { state, map, applyTiles, rerenderFeatures, setSelected, clearSelected, applyVisibility, matchesFilter, flyToFeature, displayGeom, wgs84ToGcj02, sidebarFaces, applyAllChecked, descFields, buildCsv, exportCsv };
+window.__kml = { state, map, applyTiles, rerenderFeatures, setSelected, clearSelected, applyVisibility, matchesFilter, flyToFeature, displayGeom, wgs84ToGcj02, gcj02ToWgs84, sidebarFaces, applyAllChecked, descFields, buildCsv, exportCsv, parseCoordInput, orgKind, rankOrg, viewBound, tdtSearch, tdtSearchNear, searchOrg, locateResult, locateCoord, pickAt, setPickMode, runSearch };

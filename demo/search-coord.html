@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>方案演示：搜索定位 + 坐标拾取</title>
+<link rel="stylesheet" href="../static/libs/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; color: #202124; }
+  #map { position: fixed; inset: 0; background: #0d1b2a; z-index: 0; }
+  #toolbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 56px; z-index: 1000;
+    display: flex; align-items: center; gap: 10px; padding: 0 16px;
+    background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  }
+  .brand { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .search-wrap { position: relative; display: flex; gap: 6px; flex: 0 1 460px; min-width: 0; }
+  #search-input {
+    flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #e8eaed; border-radius: 6px;
+    font-family: inherit; font-size: 13px; outline: none;
+  }
+  #search-input:focus { border-color: #1a73e8; }
+  .btn {
+    padding: 8px 14px; border-radius: 6px; border: 1px solid #e8eaed; background: #fff;
+    color: #202124; font-family: inherit; font-size: 14px; cursor: pointer; white-space: nowrap;
+  }
+  .btn-primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+  .btn-primary:hover { background: #1557b0; }
+  .btn-toggle.active { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  #search-results {
+    position: absolute; top: 44px; left: 0; right: 0; z-index: 1100;
+    background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+  }
+  .sr-item { padding: 9px 12px; cursor: pointer; border-bottom: 1px solid #f0f1f3; }
+  .sr-item:last-child { border-bottom: 0; }
+  .sr-item:hover { background: #f1f5ff; }
+  .sr-name { font-size: 13px; font-weight: 600; }
+  .sr-addr { font-size: 12px; color: #5f6368; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sr-tip { padding: 9px 12px; font-size: 12px; color: #5f6368; }
+  #hint {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 900;
+    padding: 8px 14px; border-radius: 8px; font-size: 12px;
+    background: rgba(18, 24, 34, 0.78); color: #fff; pointer-events: none; white-space: nowrap;
+    max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
+  }
+  #toast {
+    position: fixed; bottom: 66px; left: 50%; transform: translateX(-50%); z-index: 3000;
+    max-width: 70vw; padding: 10px 18px; border-radius: 8px;
+    background: #323232; color: #fff; font-size: 13px; opacity: 0; transition: opacity 0.25s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+  #toast.error { background: #c62828; }
+  .picking #map, .picking .leaflet-grab { cursor: crosshair; }
+
+  /* 深色信息卡（与正式页面风格一致） */
+  .leaflet-popup.pp-demo .leaflet-popup-content-wrapper {
+    background: rgba(18, 24, 34, 0.9); border-radius: 10px; color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+  .leaflet-popup.pp-demo .leaflet-popup-tip { background: rgba(18, 24, 34, 0.9); }
+  .leaflet-popup.pp-demo .leaflet-popup-close-button { color: rgba(255, 255, 255, 0.75); font-size: 18px; }
+  .pp-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; word-break: break-all; }
+  .pp-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13px; }
+  .pp-grid .k { color: rgba(255, 255, 255, 0.6); }
+  .pp-note { margin-top: 6px; font-size: 11px; color: rgba(255, 255, 255, 0.55); line-height: 1.5; }
+  .pp-actions { margin-top: 8px; display: flex; gap: 8px; }
+  .pp-btn {
+    padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.35);
+    background: transparent; color: #fff; font-family: inherit; font-size: 12px; cursor: pointer;
+  }
+  .pp-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+  @media (max-width: 768px) {
+    #toolbar { height: auto; min-height: 100px; padding: 6px 10px; flex-wrap: wrap; gap: 6px 8px; }
+    .brand { font-size: 15px; }
+    .spacer { display: none; }
+    .search-wrap { order: 5; flex: 1 1 100%; }
+    #hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<header id="toolbar">
+  <div class="brand">卫星图 · 演示</div>
+  <div class="search-wrap">
+    <input id="search-input" type="search" autocomplete="off"
+           placeholder="搜索镇村名（镇政府 / 村委会）或经纬度（如 116.397,39.907）">
+    <button id="btn-search" class="btn btn-primary" type="button">搜索</button>
+    <div id="search-results" class="hidden"></div>
+  </div>
+  <button id="btn-pick" class="btn btn-toggle" type="button" title="开启后点击地图获取经纬度">取坐标</button>
+  <span class="spacer"></span>
+  <select id="sel-basemap" class="btn" title="底图">
+    <option value="esri">Esri 卫星图</option>
+    <option value="gaode">高德卫星图（GCJ-02）</option>
+  </select>
+</header>
+
+<div id="hint">演示页：输入地名或经纬度后回车；点「取坐标」后点击地图任意位置获取经纬度。</div>
+<div id="toast"></div>
+
+<script src="../static/libs/leaflet.js"></script>
+<script>
+'use strict';
+
+/* ============ 演示用：底图（与正式页面的 Esri / 高德一致） ============ */
+const map = L.map('map', { zoomControl: false }).setView([34, 108], 4);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+const esriLayer = L.tileLayer(
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { maxZoom: 18, attribution: '影像 © Esri' }
+).addTo(map);
+const gaodeLayer = L.tileLayer(
+  'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+  { subdomains: ['1', '2', '3', '4'], maxZoom: 18, attribution: '影像 © 高德地图' }
+);
+
+const state = {
+  basemap: 'esri',
+  pickMode: false,
+  searchMarker: null,
+  pickMarker: null,
+  seq: 0
+};
+
+// 天地图 tk：从项目根目录 config.js 读取（与正式页面共用，config.js 不入库）
+let TIANDITU_TK = '';
+
+const $ = id => document.getElementById(id);
+
+function toast(msg, isError) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = isError ? 'error show' : 'show';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = ''; }, 4200);
+}
+
+/* ============ GCJ-02 与 WGS84 互转（正式项目已有正向，拾取需要反向） ============ */
+function gcjTransformLat(x, y) {
+  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320.0 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0;
+  return ret;
+}
+function gcjTransformLng(x, y) {
+  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0;
+  return ret;
+}
+function wgs84ToGcj02(lng, lat) {
+  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lng, lat];
+  const a = 6378245.0, ee = 0.00669342162296594323;
+  let dLat = gcjTransformLat(lng - 105.0, lat - 35.0);
+  let dLng = gcjTransformLng(lng - 105.0, lat - 35.0);
+  const radLat = (lat / 180.0) * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI);
+  dLng = (dLng * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI);
+  return [lng + dLng, lat + dLat];
+}
+/* GCJ-02 → WGS84：迭代反变换，误差小于 1 厘米 */
+function gcj02ToWgs84(lng, lat) {
+  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lng, lat];
+  let wLng = lng, wLat = lat;
+  for (let i = 0; i < 8; i++) {
+    const g = wgs84ToGcj02(wLng, wLat);
+    const dLng = g[0] - lng, dLat = g[1] - lat;
+    wLng -= dLng; wLat -= dLat;
+    if (Math.abs(dLng) < 1e-9 && Math.abs(dLat) < 1e-9) break;
+  }
+  return [wLng, wLat];
+}
+function isGcjBasemap() { return state.basemap === 'gaode'; }
+/* WGS84 坐标 → 当前底图显示坐标（高德 / 腾讯底图需转 GCJ-02） */
+function displayLatLng(lng, lat) {
+  const c = isGcjBasemap() ? wgs84ToGcj02(lng, lat) : [lng, lat];
+  return L.latLng(c[1], c[0]);
+}
+
+/* ============ 经纬度识别 ============ */
+const COORD_NUM_RE = /\d+(?:\.\d+)?/g;
+
+function normalizeCoordText(s) {
+  return String(s)
+    .replace(/[\uFF10-\uFF19]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[，、；]/g, ',')
+    .replace(/[：]/g, ':')
+    .replace(/[°º]/g, '°')
+    .replace(/[′’']/g, "'")
+    .replace(/[″”"]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function finalizeCoord(lng, lat) {
+  if (!isFinite(lng) || !isFinite(lat)) return null;
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return null;
+  return { lng, lat };
+}
+
+/* 输入文本 → { lng, lat } 或 null（null 表示不是坐标，按地名搜索） */
+function parseCoordInput(input) {
+  if (!input) return null;
+  let text = normalizeCoordText(input);
+
+  // 1) 带经度 / 纬度标识：lng:116.39 lat:39.9 或 经度 116.39 纬度 39.9
+  const mLng = text.match(/(?:经度|lng|lon|longitude)\s*[:=]?\s*(-?\d+(?:\.\d+)?)/i);
+  const mLat = text.match(/(?:纬度|lat|latitude)\s*[:=]?\s*(-?\d+(?:\.\d+)?)/i);
+  if (mLng && mLat) return finalizeCoord(parseFloat(mLng[1]), parseFloat(mLat[1]));
+
+  // 2) 带半球字母（N/S/E/W）：支持 DMS 与十进制，字母可在数字前或后
+  if (/[NSEW]/i.test(text)) {
+    let lng = null, lat = null;
+    const re = /([^NSEW]*?)\s*([NSEW])\s*/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      let numPart = m[1];
+      const hemi = m[2].toUpperCase();
+      if (!numPart.trim()) {
+        // 字母在前（如 N39.907）：取后面到下一个字母前的数字段
+        const rest = text.slice(re.lastIndex);
+        const stop = rest.search(/[NSEW]/i);
+        const chunk = stop >= 0 ? rest.slice(0, stop) : rest;
+        numPart = chunk;
+        re.lastIndex += chunk.length;
+      }
+      const nums = (numPart.match(COORD_NUM_RE) || []).map(Number);
+      if (!nums.length) continue;
+      const val = nums[0] + (nums[1] || 0) / 60 + (nums[2] || 0) / 3600;
+      if (hemi === 'E' || hemi === 'W') lng = hemi === 'W' ? -val : val;
+      else lat = hemi === 'S' ? -val : val;
+    }
+    return finalizeCoord(lng, lat);
+  }
+
+  // 3) 纯数字：只能有 2 个
+  const nums = (text.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  if (nums.length !== 2) return null;
+  const [a, b] = nums;
+  if (Math.abs(a) > 180 || Math.abs(b) > 180) return null;
+
+  // 顺序判断：有一个超过 90 → 它是经度
+  if (Math.abs(a) > 90 && Math.abs(b) <= 90) return finalizeCoord(a, b);
+  if (Math.abs(b) > 90 && Math.abs(a) <= 90) return finalizeCoord(b, a);
+  // 都在 90 内：按中国范围判断
+  const aInLng = Math.abs(a) >= 73 && Math.abs(a) <= 136;
+  const bInLng = Math.abs(b) >= 73 && Math.abs(b) <= 136;
+  if (aInLng && !bInLng) return finalizeCoord(a, b);
+  if (bInLng && !aInLng) return finalizeCoord(b, a);
+  // 默认「经度, 纬度」
+  return finalizeCoord(a, b);
+}
+
+/* ============ 镇村机构识别与关键词 ============ */
+/* 输入以镇 / 乡 / 街道 / 村 / 社区结尾时，目标是镇政府和村委会等机构 POI */
+function orgKind(name) {
+  if (/镇$/.test(name)) return { kind: '镇政府', suffixes: ['人民政府', ''] };
+  if (/乡$/.test(name)) return { kind: '乡政府', suffixes: ['人民政府', ''] };
+  if (/街道$/.test(name)) return { kind: '街道办', suffixes: ['办事处', ''] };
+  if (/村$/.test(name)) return { kind: '村委会', suffixes: ['村民委员会', '村委会', ''] };
+  if (/社区$/.test(name)) return { kind: '居委会', suffixes: ['居民委员会', '居委会', ''] };
+  return null;
+}
+
+const ORG_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)/;
+const ORG_END_RE = /(人民政府|镇政府|乡政府|办事处|村民委员会|村委会|居民委员会|居委会)[）)]?$/;
+
+/* 机构排序：
+   1. 名称以机构名结尾（如 小汤山镇人民政府、余村村委会）最优先；名称含机构名次之；其他最后；
+   2. 同级时名称以去掉结尾的镇村名开头优先；
+   3. 再按离当前视野中心近的优先（仅在看局部视野时有意义）；
+   4. 最后保持接口返回顺序。
+   有机构名结果时只返回机构名结果，候选列表更干净。 */
+function rankOrg(list, raw, center) {
+  const base = raw.replace(/(镇|乡|街道|村|社区)$/, '');
+  const dist2 = r => center
+    ? Math.pow((r.lng - center.lng) * Math.cos(center.lat * Math.PI / 180), 2) + Math.pow(r.lat - center.lat, 2)
+    : 0;
+  const score = r => {
+    let s = 0;
+    if (ORG_END_RE.test(r.name)) s += 0;
+    else if (ORG_RE.test(r.name)) s += 30;
+    else s += 100;
+    if (base && !r.name.startsWith(base)) s += 50;
+    if (r.name === raw) s -= 10;
+    return s;
+  };
+  const ranked = list
+    .map((r, i) => ({ r, s: score(r), d: dist2(r), i }))
+    .sort((a, b) => (a.s - b.s) || (a.d - b.d) || (a.i - b.i))
+    .map(x => x.r);
+  const orgs = ranked.filter(r => ORG_RE.test(r.name));
+  return orgs.length ? orgs : ranked;
+}
+
+/* 当前地图视野范围 "minx,miny,maxx,maxy"，用于先搜当前视野内的同名镇村；
+   视野太大（如全国视图）时返回 null，直接全国搜索 */
+function viewBound() {
+  const b = map.getBounds();
+  const west = Math.max(-180, b.getWest()), east = Math.min(180, b.getEast());
+  const south = Math.max(-90, b.getSouth()), north = Math.min(90, b.getNorth());
+  if (!(east > west) || !(north > south)) return null;
+  if (east - west > 20 || north - south > 15) return null;
+  return [west, south, east, north].map(v => v.toFixed(6)).join(',');
+}
+
+/* ============ 天地图地名搜索 V2.0（镇村名 / 普通地名的首选来源） ============ */
+async function tdtSearch(keyword, bound) {
+  const postStr = JSON.stringify({
+    keyWord: keyword,
+    mapBound: bound || '-180,-90,180,90',
+    level: 12,
+    queryType: 1, // 普通搜索：返回 POI（含镇政府、村委会、居委会等）
+    start: 0,
+    count: 10
+  });
+  const url = 'https://api.tianditu.gov.cn/v2/search?' + new URLSearchParams({
+    postStr, type: 'query', tk: TIANDITU_TK
+  }).toString();
+  let res;
+  try { res = await fetch(url); } catch (e) { throw new Error('天地图地名搜索网络错误'); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !Array.isArray(data.pois)) {
+    const msg = data && (data.msg || (data.status && data.status.infocode)) || ('HTTP ' + res.status);
+    throw new Error('天地图地名搜索失败：' + msg);
+  }
+  return data.pois.map(p => {
+    const parts = String(p.lonlat || '').split(',').map(Number);
+    const addr = [p.address, p.county, p.city, p.province].filter((v, i, a) => v && a.indexOf(v) === i).join(' ');
+    return {
+      name: String(p.name || '').trim(),
+      addr,
+      lng: parts[0],
+      lat: parts[1],
+      source: '天地图',
+      bbox: null
+    };
+  }).filter(r => r.name && isFinite(r.lng) && isFinite(r.lat));
+}
+
+/* 先搜当前视野范围，视野内无结果再全国搜索（同名镇村时优先本地） */
+async function tdtSearchNear(keyword) {
+  const bound = viewBound();
+  if (bound) {
+    const list = await tdtSearch(keyword, bound);
+    if (list.length) return list;
+  }
+  return tdtSearch(keyword);
+}
+
+/* 镇村机构搜索：先用「文件名 + 机构后缀」查询（如 天荒坪镇人民政府），无结果再退回原名 */
+async function searchOrg(raw, info) {
+  for (const suf of info.suffixes) {
+    const list = await tdtSearchNear(raw + suf);
+    if (list.length) return rankOrg(list, raw, viewBound() ? map.getCenter() : null);
+  }
+  return [];
+}
+
+/* ============ OpenStreetMap Nominatim（未配置 tk 时的普通地名兜底） ============ */
+async function geocodeName(q) {
+  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=zh-CN&q=' + encodeURIComponent(q);
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('地名服务返回 ' + res.status);
+  const list = await res.json();
+  return list.map(it => ({
+    name: it.name || String(it.display_name || '').split(',')[0],
+    addr: it.display_name || '',
+    lng: parseFloat(it.lon),
+    lat: parseFloat(it.lat),
+    source: 'OpenStreetMap',
+    bbox: it.boundingbox
+  }));
+}
+
+/* ============ 信息卡、搜索标记与定位 ============ */
+function makePopupEl(rec) {
+  const el = document.createElement('div');
+  const title = document.createElement('div');
+  title.className = 'pp-title';
+  title.textContent = rec.name;
+  el.appendChild(title);
+  const grid = document.createElement('div');
+  grid.className = 'pp-grid';
+  rec.rows.forEach(([k, v]) => {
+    const ks = document.createElement('span'); ks.className = 'k'; ks.textContent = k;
+    const vs = document.createElement('span'); vs.textContent = v;
+    grid.append(ks, vs);
+  });
+  el.appendChild(grid);
+  if (rec.note) {
+    const n = document.createElement('div');
+    n.className = 'pp-note';
+    n.textContent = rec.note;
+    el.appendChild(n);
+  }
+  return el;
+}
+
+const CARD_OPTS = { className: 'pp-demo', maxWidth: 320 };
+
+/* 搜索标记：坐标始终按 WGS84 传入，按当前底图转换显示位置 */
+function setSearchMarker(lng, lat, rec, fitWgs84) {
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
+  const pos = displayLatLng(lng, lat);
+  const m = L.circleMarker(pos, {
+    radius: 8, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1
+  }).addTo(map);
+  m.bindPopup(() => makePopupEl(rec), CARD_OPTS).openPopup();
+  state.searchMarker = m;
+  if (fitWgs84) {
+    const sw = displayLatLng(fitWgs84[0], fitWgs84[1]);
+    const ne = displayLatLng(fitWgs84[2], fitWgs84[3]);
+    map.fitBounds(L.latLngBounds(sw, ne), { maxZoom: 15, padding: [30, 30] });
+  } else {
+    map.flyTo(pos, 16); // 搜索后统一显示到 16 级
+  }
+}
+
+function locateResult(r) {
+  const note = [r.addr, r.source === 'OpenStreetMap' ? '地名数据 © OpenStreetMap 贡献者'
+    : r.source === '天地图' ? '地名数据 © 天地图' : ''].filter(Boolean).join('　—　');
+  const rec = {
+    name: r.name,
+    rows: [['经度', r.lng.toFixed(6)], ['纬度', r.lat.toFixed(6)], ['来源', r.source || '手动输入']],
+    note
+  };
+  // 范围大的结果按外接框定位，小地点直接飞到 16 级
+  let fit = null;
+  if (r.bbox) {
+    const span = Math.max(Math.abs(+r.bbox[1] - +r.bbox[0]), Math.abs(+r.bbox[3] - +r.bbox[2]));
+    if (span > 0.02) fit = [+r.bbox[2], +r.bbox[0], +r.bbox[3], +r.bbox[1]]; // 西, 南, 东, 北
+  }
+  setSearchMarker(r.lng, r.lat, rec, fit);
+}
+
+function locateCoord(c) {
+  const rec = {
+    name: '坐标定位',
+    rows: [['经度', c.lng.toFixed(6)], ['纬度', c.lat.toFixed(6)], ['来源', '手动输入']],
+    note: '按 WGS84 坐标处理，与 KML 坐标一致；高德 / 腾讯底图已自动纠偏显示。'
+  };
+  setSearchMarker(c.lng, c.lat, rec, null);
+}
+
+/* ============ 搜索流程与结果列表 ============ */
+const input = $('search-input');
+const btnSearch = $('btn-search');
+const resultsEl = $('search-results');
+
+function hideResults() {
+  resultsEl.classList.add('hidden');
+  resultsEl.innerHTML = '';
+}
+
+function showResults(list) {
+  resultsEl.innerHTML = '';
+  list.forEach(r => {
+    const item = document.createElement('div');
+    item.className = 'sr-item';
+    const nm = document.createElement('div');
+    nm.className = 'sr-name';
+    nm.textContent = r.name;
+    const ad = document.createElement('div');
+    ad.className = 'sr-addr';
+    ad.textContent = r.addr || '';
+    item.append(nm, ad);
+    item.addEventListener('click', () => {
+      hideResults();
+      locateResult(r);
+    });
+    resultsEl.appendChild(item);
+  });
+  resultsEl.classList.remove('hidden');
+}
+
+function showResultTip(text) {
+  resultsEl.innerHTML = '';
+  const tip = document.createElement('div');
+  tip.className = 'sr-tip';
+  tip.textContent = text;
+  resultsEl.appendChild(tip);
+  resultsEl.classList.remove('hidden');
+}
+
+async function runSearch() {
+  const raw = input.value.trim();
+  if (!raw) { toast('请输入地名或经纬度', true); return; }
+  const seq = ++state.seq;
+  hideResults();
+
+  // 1) 经纬度：不联网，直接定位
+  const coord = parseCoordInput(raw);
+  if (coord) {
+    locateCoord(coord);
+    toast(`已定位到坐标：经度 ${coord.lng.toFixed(6)}，纬度 ${coord.lat.toFixed(6)}`);
+    return;
+  }
+  // 看起来像数字但解析失败：提示格式问题，不当成地名请求
+  if (/^[-+\d\s.,;°'"NSEWlnglat:经度纬]+$/i.test(normalizeCoordText(raw)) && /\d/.test(raw)) {
+    toast('坐标格式不正确，请检查经度（−180–180）与纬度（−90–90）', true);
+    return;
+  }
+
+  const org = orgKind(raw);
+  btnSearch.disabled = true;
+  try {
+    // 2) 镇村名：定位到镇政府 / 村委会等机构 POI（需要天地图 tk）
+    if (org) {
+      if (!TIANDITU_TK) {
+        toast('镇村名搜索需要天地图 tk：请把浏览器端 tk 填入 config.js 并刷新页面', true);
+        return;
+      }
+      showResultTip('正在搜索「' + raw + '」的' + org.kind + '…');
+      const list = await searchOrg(raw, org);
+      if (seq !== state.seq) return;
+      hideResults();
+      if (!list.length) {
+        toast('未找到「' + raw + '」的' + org.kind + '，可加上县名再试（如：安吉县' + raw + '）', true);
+        return;
+      }
+      locateResult(list[0]);
+      toast('已定位到：' + list[0].name);
+      if (list.length > 1) showResults(list.slice(0, 5)); // 多条候选：可点选切换同名镇村
+      return;
+    }
+
+    // 3) 普通地名：有 tk 先用天地图，否则用 Nominatim
+    if (TIANDITU_TK) {
+      showResultTip('正在搜索「' + raw + '」…');
+      let list = [];
+      try {
+        list = await tdtSearchNear(raw);
+      } catch (e) {
+        list = [];
+      }
+      if (seq !== state.seq) return;
+      if (list.length) {
+        const exact = r => (r.name === raw ? 0 : 1);
+        list.sort((a, b) => exact(a) - exact(b));
+        hideResults();
+        locateResult(list[0]);
+        toast('已定位到：' + list[0].name);
+        if (list.length > 1) showResults(list.slice(0, 5));
+        return;
+      }
+    }
+    showResultTip('正在搜索「' + raw + '」…');
+    const list = await geocodeName(raw);
+    if (seq !== state.seq) return;
+    hideResults();
+    if (!list.length) {
+      toast('未找到「' + raw + '」，请尝试更完整的名称（如：县名 + 镇名 + 村名）', true);
+      return;
+    }
+    locateResult(list[0]);
+    toast('已定位到：' + list[0].name);
+    if (list.length > 1) showResults(list.slice(0, 5));
+  } catch (err) {
+    if (seq !== state.seq) return;
+    hideResults();
+    toast((err && err.message) || '搜索失败：网络错误', true);
+  } finally {
+    btnSearch.disabled = false;
+  }
+}
+
+btnSearch.addEventListener('click', runSearch);
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); runSearch(); }
+});
+
+/* ============ 坐标拾取 ============ */
+const btnPick = $('btn-pick');
+
+function copyText(text) {
+  const done = () => toast('已复制：' + text);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  if (ok) done(); else toast('复制失败，请手动选中坐标复制', true);
+}
+
+function pickCard(lng, lat) {
+  const el = document.createElement('div');
+  const title = document.createElement('div');
+  title.className = 'pp-title';
+  title.textContent = '坐标拾取';
+  const grid = document.createElement('div');
+  grid.className = 'pp-grid';
+  [['经度', lng.toFixed(6)], ['纬度', lat.toFixed(6)], ['坐标系', 'WGS84']].forEach(([k, v]) => {
+    const ks = document.createElement('span'); ks.className = 'k'; ks.textContent = k;
+    const vs = document.createElement('span'); vs.textContent = v;
+    grid.append(ks, vs);
+  });
+  const note = document.createElement('div');
+  note.className = 'pp-note';
+  note.textContent = isGcjBasemap()
+    ? '当前为高德底图（GCJ-02），已反算为 WGS84，与 KML 坐标一致。'
+    : '当前底图为 WGS84 体系，直接读取。';
+  const actions = document.createElement('div');
+  actions.className = 'pp-actions';
+  const btnCopy = document.createElement('button');
+  btnCopy.type = 'button';
+  btnCopy.className = 'pp-btn';
+  btnCopy.textContent = '复制经纬度';
+  btnCopy.addEventListener('click', () => copyText(lng.toFixed(6) + ', ' + lat.toFixed(6)));
+  actions.appendChild(btnCopy);
+  el.append(title, grid, note, actions);
+  return el;
+}
+
+function pickAt(latlng) {
+  let wLng = latlng.lng, wLat = latlng.lat;
+  if (isGcjBasemap()) {
+    const w = gcj02ToWgs84(latlng.lng, latlng.lat);
+    wLng = w[0]; wLat = w[1];
+  }
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; }
+  const m = L.circleMarker([latlng.lat, latlng.lng], {
+    radius: 7, color: '#fff', weight: 2, fillColor: '#e53935', fillOpacity: 1
+  }).addTo(map);
+  m.bindPopup(() => pickCard(wLng, wLat), CARD_OPTS).openPopup();
+  state.pickMarker = m;
+}
+
+function setPickMode(on) {
+  state.pickMode = on;
+  btnPick.classList.toggle('active', on);
+  document.body.classList.toggle('picking', on);
+  btnPick.textContent = on ? '取坐标中…' : '取坐标';
+  if (on) hideResults();
+}
+
+btnPick.addEventListener('click', () => setPickMode(!state.pickMode));
+
+map.on('click', e => {
+  if (state.pickMode) { pickAt(e.latlng); return; }
+  hideResults();
+  if (state.searchMarker) state.searchMarker.closePopup();
+});
+
+/* Esc 顺序：结果列表 → 取坐标模式 → 拾取标记 → 搜索标记 */
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!resultsEl.classList.contains('hidden')) { hideResults(); return; }
+  if (state.pickMode) { setPickMode(false); return; }
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; return; }
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
+});
+
+/* 底图切换：清掉旧标记，避免坐标系混用 */
+$('sel-basemap').addEventListener('change', e => {
+  state.basemap = e.target.value;
+  if (isGcjBasemap()) {
+    map.removeLayer(esriLayer); gaodeLayer.addTo(map);
+  } else {
+    map.removeLayer(gaodeLayer); esriLayer.addTo(map);
+  }
+  if (state.searchMarker) { state.searchMarker.remove(); state.searchMarker = null; }
+  if (state.pickMarker) { state.pickMarker.remove(); state.pickMarker = null; }
+});
+
+/* ============ 读取 config.js（天地图 tk）并初始化提示 ============ */
+async function loadConfig() {
+  try {
+    const res = await fetch('../config.js', { cache: 'no-store' });
+    if (res.ok) {
+      const text = await res.text();
+      new Function('window', text)(window);
+    }
+  } catch (e) { /* config.js 不存在时忽略，只用兜底来源 */ }
+  TIANDITU_TK = String((window.KML_CONFIG && window.KML_CONFIG.tiandituTk) || '').trim();
+  $('hint').textContent = TIANDITU_TK
+    ? '演示页已读取天地图 tk：镇村名按镇政府 / 村委会定位；也可输入经纬度，或点「取坐标」点击地图。'
+    : '演示页未读取到 config.js 的天地图 tk：镇村名搜索不可用；仍可输入经纬度、点「取坐标」或搜索城市 / 景点。';
+}
+
+/* 演示页测试钩子 */
+window.__demo = {
+  state, map, parseCoordInput, gcj02ToWgs84, wgs84ToGcj02, displayLatLng,
+  pickAt, runSearch, orgKind, rankOrg, tdtSearch, tdtSearchNear, searchOrg, viewBound,
+  getTk: () => TIANDITU_TK,
+  setTk: tk => { TIANDITU_TK = String(tk || ''); }
+};
+
+loadConfig();
+</script>
+</body>
+</html>

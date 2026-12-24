@@ -2,7 +2,7 @@
 
 ## 当前版本
 
-v1.0.16（2026-11-25），已发布：commit `4ef7ee5` → main，annotated tag v1.0.16，Actions run 45615388535 成功，ACR 产出 `v1.0.16` + `latest`（digest `sha256:ed01e300…`）
+v1.1.0（2026-12-24），本地完成，待确认后打标签发布（上一发布版本 v1.0.16：commit `4ef7ee5` → main，annotated tag v1.0.16，Actions run 45615388535 成功，ACR 产出 `v1.0.16` + `latest`，digest `sha256:ed01e300…`）
 
 ## 已完成功能
 
@@ -26,7 +26,9 @@ v1.0.16（2026-11-25），已发布：commit `4ef7ee5` → main，annotated tag 
 - Docker / ACR 部署：`deploy/Dockerfile`（nginx:1.27-alpine）+ `nginx.conf` + `docker-compose.yml` + 构建/推送脚本（PowerShell / sh），部署手册见 `doc/DEPLOY.md` 方式四
 - GitHub Actions 自动发布：`.github/workflows/acr.yml`，推送 `v*` 标签自动构建并推送到 ACR（Secrets：ACR_REGISTRY / ACR_NAMESPACE / ACR_USERNAME / ACR_PASSWORD / TIANDITU_TK；v1.0.16 实跑成功 run 45615388535，digest `sha256:ed01e300…`（v1.0.15 为 run 45606055300、digest `sha256:57b0bc3c…`；v1.0.14 为 run 45591544304、digest `sha256:a8d80047…`），ACR 现有 v1.0.11、v1.0.12、v1.0.14、v1.0.15、v1.0.16、latest，关闭 provenance/sbom 以兼容 ACR）
 - tk 外置：源码不含天地图 tk，本地 `config.js`（不入库）提供，新增 `config.example.js` 模板
-- 面积单位切换（平方米/公顷/亩/平方公里）并记忆，顶栏下拉
+- 地图搜索定位（v1.1.0）：顶栏搜索框自动判断经纬度 / 地名；经纬度支持十进制、经度纬度标识、度分秒 + NSEW；镇 / 乡 / 街道 / 村 / 社区名用天地图地名搜索 V2.0 拼接「人民政府 / 办事处 / 村民委员会（村委会）/ 居民委员会（居委会）」并排序，定位到机构 POI；先搜当前视野再搜全国；同名候选列地址供点选；搜索后统一飞到 16 级；无 tk 时镇村名提示需配置，普通地名回退 Nominatim
+- 点击地图取坐标（v1.1.0）：「取坐标」开启后点地图放红色标记 + 卡片（WGS84 经度 / 纬度 / 坐标系 / 底图说明 / 复制），高德 / 腾讯底图迭代反算为 WGS84；搜索 / 拾取标记底图切换重画、清空一并移除；Esc 顺序：候选列表 → 取坐标模式 → 拾取标记 → 搜索标记 → 取消地块选中
+- 面积单位切换（平方米/公顷/亩/平方公里）并记忆，顶栏下拉；v1.1.0 起默认改为平方米
 - 编码兼容 UTF-8 / GB18030 / GBK
 - 详情：名称、类型、周长、面积、中心坐标、备注（HTML 净化）
 - 本地化第三方库，双击 index.html 即用
@@ -95,6 +97,9 @@ v1.0.16（2026-11-25），已发布：commit `4ef7ee5` → main，annotated tag 
 - 面周长只计外边界（不含内部洞）；跨 180° 经线的要素显示会异常；
 - GroundOverlay（贴地图片）、gx:Track（轨迹回放）等冷门 KML 元素不渲染；
 - 超大文件（>100MB）解析较慢（加载层有提示）；
+- 镇村名搜索依赖天地图 tk 且控制台需开通地名搜索服务（浏览器端 tk 只能在网页内调用，命令行直连返回 301012 权限类型错误）；该 tk 失效时镇村名搜索不可用，经纬度搜索、取坐标、普通地名（Nominatim）不受影响；
+- 同名镇村（如「余村」「城关镇」）无法自动判定属于哪个省市：默认先搜当前视野范围，全国视图时按接口顺序取第一条并列出 5 条候选（含地址）供点选；建议先放大到目标区域再搜；
+- 取坐标在高德 / 腾讯底图上为迭代反算的 WGS84（误差小于 1 厘米），与 KML 坐标一致；剪贴板 API 不可用时回退 execCommand，再失败则提示手动复制；
 - Docker 镜像构建与推送已由 GitHub Actions 实跑验证（v1.0.16，run 45615388535，ACR 命名空间 `mylxnet`）；开发机未安装 Docker，容器运行与 nginx 配置仍仅静态核对；
 - 阿里云 ACR 不接受 buildx 默认 provenance 证明清单，工作流已显式关闭 `provenance`/`sbom`，后续修改构建步骤需保留；
 - Firefox 无 GBK TextDecoder，GBK 文件会回退报错或乱码（建议 Edge/Chrome）。
@@ -105,6 +110,7 @@ v1.0.16（2026-11-25），已发布：commit `4ef7ee5` → main，annotated tag 
 - [ ] 要素导出 GeoJSON / 截图（CSV 已于 v1.0.15 提供，v1.0.16 支持备注表格拆列）
 - [ ] 更多底图源切换（天地图注记与卫星图已接入，可再补天地图矢量）
 - [ ] 点聚合
+- [ ] 搜索：输入联想 / 历史记录（需受限速与配额限制；当前只做回车搜索）
 
 ## 构建发布命令
 
@@ -113,13 +119,13 @@ node scripts/serve.js            # 本地预览 http://127.0.0.1:8000
 node test/make_samples.mjs       # 重新生成测试样例与预期值
 
 # GitHub Actions（推荐）：打标签推送即自动构建并推 ACR
-git tag v1.0.16 && git push origin v1.0.16
+git tag v1.1.0 && git push origin v1.1.0
 
 # 或本地构建推送（需装有 Docker 的机器；命名空间、Registry 可用参数覆盖）
 powershell -ExecutionPolicy Bypass -File deploy\build.ps1 -Namespace <命名空间>
 powershell -ExecutionPolicy Bypass -File deploy\push-acr.ps1 -Namespace <命名空间> -Username <阿里云账号全名>
 # 服务器
-KML_IMAGE=registry.cn-hangzhou.aliyuncs.com/<命名空间>/kml-viewer:v1.0.16 docker compose -f deploy/docker-compose.yml up -d
+KML_IMAGE=registry.cn-hangzhou.aliyuncs.com/<命名空间>/kml-viewer:v1.1.0 docker compose -f deploy/docker-compose.yml up -d
 ```
 
 无构建步骤；发布 = 拷贝 `index.html` + `static/`（+ 可选 doc/）。

@@ -2,21 +2,21 @@
 
 ## 1. 概述
 
-KML 卫星地图查看器：纯前端静态网页，本地解析 KML/KMZ 并叠加到 Esri / 天地图 / 高德 / 腾讯卫星影像或高德普通地图，勾选 / 全选 / 筛选控制地块显示，可导出当前地块 CSV，点击要素选中后立即查看名称、周长、面积等信息；首尾闭合的线自动按地块处理。Esri 卫星图可叠加天地图中文注记（镇、村、社名与主要地名），天地图卫星图自带影像注记。清空后地图平滑飞回初始全球视野。提供 Docker / 阿里云 ACR 镜像部署。站点名称默认通用，可通过 `config.js` 的 `siteName` 自定义。版本 v1.0.16。
+KML 卫星地图查看器：纯前端静态网页，本地解析 KML/KMZ 并叠加到 Esri / 天地图 / 高德 / 腾讯卫星影像或高德普通地图，勾选 / 全选 / 筛选控制地块显示，可导出当前地块 CSV，点击要素选中后立即查看名称、周长、面积等信息；首尾闭合的线自动按地块处理。Esri 卫星图可叠加天地图中文注记（镇、村、社名与主要地名），天地图卫星图自带影像注记。顶栏搜索框可搜地名或经纬度（自动识别），镇 / 乡 / 街道 / 村 / 社区名定位到镇政府、街道办事处、村委会、居委会等机构 POI；「取坐标」开启后点击地图即可读取并复制 WGS84 经纬度；默认面积单位为平方米。清空后地图平滑飞回初始全球视野。提供 Docker / 阿里云 ACR 镜像部署。站点名称默认通用，可通过 `config.js` 的 `siteName` 自定义。版本 v1.1.0。
 
 ## 2. 运行环境
 
 | 项 | 要求 |
 | --- | --- |
 | 浏览器 | Edge / Chrome（推荐；Firefox 亦可用，仅失去 GBK 自动识别） |
-| 网络 | 需要联网加载 Esri / 高德卫星瓦片；选用天地图注记或天地图卫星图时还需访问 `t0–t7.tianditu.gov.cn`；选用腾讯卫星图时访问 `p0–p3.map.gtimg.com` 与 `rt0–rt3.map.gtimg.com` |
+| 网络 | 需要联网加载 Esri / 高德卫星瓦片；选用天地图注记、天地图卫星图或搜索地名时还需访问 `t0–t7.tianditu.gov.cn` / `api.tianditu.gov.cn`；选用腾讯卫星图时访问 `p0–p3.map.gtimg.com` 与 `rt0–rt3.map.gtimg.com`；未配置 tk 时普通地名搜索访问 `nominatim.openstreetmap.org` |
 | 运行时 | 无（双击 index.html 即用）；可选 Node.js 用于本地预览服务 |
 
 ## 3. 模块划分（static/js/app.js）
 
 | 区块 | 职责 |
 | --- | --- |
-| 全局状态 `state` | 文件集合（Map）、面积单位、底图（esri/tdt/gaode/gaode-vec/qq）、注记来源（tdt/esri/off）、筛选关键字、当前选中记录 |
+| 全局状态 `state` | 文件集合（Map）、面积单位（默认 `m2`）、底图（esri/tdt/gaode/gaode-vec/qq）、注记来源（tdt/esri/off）、筛选关键字、当前选中记录、取坐标模式 / 搜索标记 / 拾取标记 / 搜索结果 / 拾取点 / 搜索序号 |
 | 地图初始化 | Leaflet 地图、初始视野常量 `HOME_VIEW`（`[34,108]` 4 级，清空复位共用）、Esri 影像/注记层、天地图卫星影像/注记层、高德影像/注记层、高德普通地图层、天地图注记层、腾讯影像/注记层（10 层常驻按需增删）、缩放/比例尺控件 |
 | GCJ-02 纠偏 | `wgs84ToGcj02`（标准火星坐标算法）、`displayGeom`（各几何类型递归偏移，切底图时重渲染） |
 | 工具函数 | 数值格式化（中文千分位）、长度/面积/坐标格式化、toast、加载层、HTML 净化（剥离危险标签/事件属性/表现属性）、`stripHtml` |
@@ -28,7 +28,8 @@ KML 卫星地图查看器：纯前端静态网页，本地解析 KML/KMZ 并叠�
 | 侧栏 | `renderSidebar`（只列面要素，含闭合线：文件分组、筛选后地块行、勾选框、统计、全选框三态）、`sidebarFaces`（当前列表地块）、`syncSideActions`（全选与导出按钮状态） |
 | CSV 导出 | `descFields`（备注表格/嵌套表/键值文本拆列）、`buildCsv`（动态列并集、BOM/CRLF/引号转义/公式注入防护）、`exportCsv`（Blob 下载，导出 `recVisible` 面要素） |
 | 文件加载 | `handleFiles` / `loadFile`（读文件、解析、入组、定位） |
-| 事件绑定 | 上传按钮、清空、筛选输入、单位切换、底图切换、注记来源下拉、地图空白点击与 Esc 取消选中、拖拽上传（dragenter/over/leave/drop 计数器防闪烁） |
+| 搜索与拾取（v1.1.0） | `parseCoordInput`（经纬度识别）、`gcj02ToWgs84`（反变换）、`orgKind` / `rankOrg`（镇村机构词缀与排序）、`viewBound` / `tdtSearch` / `tdtSearchNear` / `searchOrg` / `geocodeName`（搜索数据源）、`drawSearchMarker` / `locateResult` / `locateCoord`（搜索标记与定位）、`drawPickMarker` / `pickAt` / `setPickMode`（取坐标）、`runSearch` / `showResults` / `hideResults`（搜索流程与候选列表）、`refreshAuxMarkers`（底图切换重画）、`copyText`（复制） |
+| 事件绑定 | 上传按钮、清空、筛选输入、单位切换、底图切换、注记来源下拉、搜索框回车 / 搜索按钮 / 取坐标按钮、地图点击（取坐标或取消选中）与 Esc 分段处理、拖拽上传（dragenter/over/leave/drop 计数器防闪烁） |
 
 ## 4. 数据模型
 
@@ -89,6 +90,16 @@ togeojson 会把 KML `<Style>`（aabbggrr 颜色、透明度）转成属性 `str
 - `applyVisibility()` 每次全量遍历：文件组入图后逐要素按可见规则增删；末尾若选中要素已不在图上则 `clearSelected()`；
 - 筛选激活时侧栏只列命中地块，统计显示「匹配 N 个地块」；筛选临时覆盖勾选，清空后恢复；
 - 全局全选框只作用于 `sidebarFaces()`（当前列表），三态由已勾选行数决定；筛选时点击仅更新 `rec.checked`，地图与导出仍按筛选结果。
+
+### 5.11 搜索定位与坐标拾取（v1.1.0）
+
+- 坐标识别 `parseCoordInput(text)`：规范化全角数字 / 中文标点 / 度分秒符号后，依次识别带经度 / 纬度标识（`经度 … 纬度 …`、`lng:… lat:…`）、N/S/E/W 半球字母（DMS 与十进制）、纯数字两数；顺序规则：有数绝对值 >90 则为经度，否那么仅一个在 73–136 范围内则为经度，否则默认「经度, 纬度」；最后校验经度 ±180、纬度 ±90，非法返回 `null` 并由调用方区分「数字但格式错」与地名；
+- 镇村机构：`orgKind(name)` 返回 `{ kind, suffixes }`（镇 / 乡 → `['人民政府','']`；街道 → `['办事处','']`；村 → `['村民委员会','村委会','']`；社区 → `['居民委员会','居委会','']`）；`viewBound()` 取当前视野（≥约 20° 经度 × 15° 纬度时返回 `null` 视为全国）；`tdtSearch(keyword, bound)` 调 `https://api.tianditu.gov.cn/v2/search?postStr=…&type=query&tk=`（`postStr = { keyWord, mapBound, level: 12, queryType: 1, start: 0, count: 10 }`，响应 `pois[].lonlat`、`address`）；`tdtSearchNear()` 先视野内后全国；`rankOrg(list, raw, center)` 评分：名称以机构名结尾 0 / 含机构名 30 / 其他 100，不以去尾镇村名开头 +50，同名 -10；同级按距 `center` 远近再按接口顺序；有机构名结果时只保留机构名结果；
+- 普通地名：`TIANDITU_TK` 存在先 `tdtSearchNear(raw)`（同名完全匹配优先），无结果或未配置时 `geocodeName(raw)`（Nominatim，带署名）；无 tk 且为镇村名时提示需配置 tk；
+- 定位与标记：`locateResult(r)` / `locateCoord(c)` 写 `state.searchResult = { lng, lat, fit, name, rows, note }`（WGS84）；`drawSearchMarker(fly)` 在 `displayLatLng()` 坐标放蓝色圆点标记，`bindPopup(makeAuxCard, auxPopupOpts()).openPopup()`，`flyTo(centerForVisibleMap(pos), 16)`（bbox 范围大时 `flyToBounds`、`maxZoom ≤ 15`）；`showResults()` 列前 5 条候选；
+- 取坐标：`setPickMode(on)` 切换按钮高亮、`body.picking` 十字光标；地图 click 在拾取模式走 `pickAt(latlng)`：高德 / 腾讯底图用 `gcj02ToWgs84()` 反算 WGS84，写 `state.pickPoint`；`drawPickMarker()` 在 `displayLatLng()` 处放红色圆点标记 + 卡片（经度 / 纬度 / 坐标系 / 底图说明 / 复制按钮 `copyText`）；
+- 交互与清理：地图 click 非拾取模式只 `hideResults()` + `clearSelected()`；Esc 依次关候选列表 → 退出取坐标 → 清拾取标记 → 清搜索标记 → 取消地块选中；底图切换 `refreshAuxMarkers()`；清空移除两种标记并退出取坐标；
+- 默认单位：`state.unit` 默认 `m2`，`fmtArea` 默认分支为平方米，CSV `面积(当前单位)` 随之变为平方米。
 
 ### 5.10 CSV 导出
 
