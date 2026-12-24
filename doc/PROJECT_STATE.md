@@ -2,7 +2,7 @@
 
 ## 当前版本
 
-v1.1.0（2026-12-24），已发布：commit `5c6ef29` → main，annotated tag v1.1.0，Actions run 51508979665 成功（Build and Push to ACR #6），工作流推送 ACR `v1.1.0` + `latest`（上一版本 v1.0.16：commit `4ef7ee5`，run 45615388535，digest `sha256:ed01e300…`）
+v1.1.0（2026-12-24），已发布：commit `5c6ef29` → main，annotated tag v1.1.0，Actions run 51508979665 成功（Build and Push to ACR #6）；WSL Ubuntu（Docker 29.8.1）本地构建并推送 ACR `v1.1.0` + `latest`，digest `sha256:e30b813a6c0cb976faf67260fe1d40ea1e7bb0b7c83d54fffbbbafe7caf809c5`（上一版本 v1.0.16：commit `4ef7ee5`，run 45615388535，digest `sha256:ed01e300…`）
 
 ## 已完成功能
 
@@ -100,7 +100,7 @@ v1.1.0（2026-12-24），已发布：commit `5c6ef29` → main，annotated tag v
 - 镇村名搜索依赖天地图 tk 且控制台需开通地名搜索服务（浏览器端 tk 只能在网页内调用，命令行直连返回 301012 权限类型错误）；该 tk 失效时镇村名搜索不可用，经纬度搜索、取坐标、普通地名（Nominatim）不受影响；
 - 同名镇村（如「余村」「城关镇」）无法自动判定属于哪个省市：默认先搜当前视野范围，全国视图时按接口顺序取第一条并列出 5 条候选（含地址）供点选；建议先放大到目标区域再搜；
 - 取坐标在高德 / 腾讯底图上为迭代反算的 WGS84（误差小于 1 厘米），与 KML 坐标一致；剪贴板 API 不可用时回退 execCommand，再失败则提示手动复制；
-- Docker 镜像构建与推送已由 GitHub Actions 实跑验证（v1.0.16，run 45615388535，ACR 命名空间 `mylxnet`）；开发机未安装 Docker，容器运行与 nginx 配置仍仅静态核对；
+- Docker 镜像构建与推送已由 GitHub Actions 实跑验证（v1.0.16 run 45615388535、v1.1.0 run 51508979665，ACR 命名空间 `mylxnet`）；WSL Ubuntu 22.04（Docker 29.8.1）本地构建、容器运行与 nginx 缓存/入口已实跑验证（v1.1.0，digest `sha256:e30b813a…`，二进制镜像 v1.1.0/latest 同名）；Windows 侧未安装 Docker；本地 Docker 29 构建必须带 `--provenance=false --sbom=false`（`build.sh`/`build.ps1` 已加），否则推送 ACR 报 `unknown manifest class for application/vnd.oci.empty.v1+json`；
 - 阿里云 ACR 不接受 buildx 默认 provenance 证明清单，工作流已显式关闭 `provenance`/`sbom`，后续修改构建步骤需保留；
 - Firefox 无 GBK TextDecoder，GBK 文件会回退报错或乱码（建议 Edge/Chrome）。
 

@@ -16,7 +16,7 @@ if (-not (Test-Path "$root/config.js")) {
 $image = "${Registry}/${Namespace}/${Repo}:${Tag}"
 
 Write-Host "[build] $image"
-docker build -f "$root/deploy/Dockerfile" -t $image $root
+docker build --provenance=false --sbom=false -f "$root/deploy/Dockerfile" -t $image $root
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 docker tag $image "${Registry}/${Namespace}/${Repo}:latest"

@@ -16,6 +16,6 @@ fi
 IMAGE="${REGISTRY}/${NAMESPACE}/${REPO}:${TAG}"
 
 echo "[build] ${IMAGE}"
-docker build -f "${ROOT}/deploy/Dockerfile" -t "${IMAGE}" "${ROOT}"
+docker build --provenance=false --sbom=false -f "${ROOT}/deploy/Dockerfile" -t "${IMAGE}" "${ROOT}"
 docker tag "${IMAGE}" "${REGISTRY}/${NAMESPACE}/${REPO}:latest"
 echo "[ok] built: ${IMAGE} (also tagged latest)"

@@ -47,7 +47,8 @@
 
 **发布**
 
-- 提交 `5c6ef29` 推送 main（28 文件 +3644/−38），annotated tag v1.1.0 触发 Actions run 51508979665（Build and Push to ACR #6），结论 success；工作流按标签推送 `kml-viewer:v1.1.0` 与 `kml-viewer:latest`（ACR 为私有仓库，本机无拉取凭据，未单独回读 digest）
+- 提交 `5c6ef29` 推送 main（28 文件 +3644/−38），annotated tag v1.1.0 触发 Actions run 51508979665（Build and Push to ACR #6），结论 success；工作流按标签推送 `kml-viewer:v1.1.0` 与 `kml-viewer:latest`
+- WSL Ubuntu（Docker 29.8.1）本地构建并推送 ACR：`v1.1.0` 与 `latest` 同一 digest `sha256:e30b813a6c0cb976faf67260fe1d40ea1e7bb0b7c83d54fffbbbafe7caf809c5`（`application/vnd.oci.image.manifest.v1+json`）；`deploy/build.sh` / `build.ps1` 补 `--provenance=false --sbom=false`（Docker 29 默认带 attestation，ACR 报 `unknown manifest class for application/vnd.oci.empty.v1+json`）；Dockerfile 镜像标签与部署脚本默认标签同步至 v1.1.0
 
 ### v1.0.16（2026-11-25）
 

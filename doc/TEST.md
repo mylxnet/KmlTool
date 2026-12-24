@@ -5,7 +5,7 @@
 - 平台：Windows 10（x64）
 - 浏览器：Edge（Chromium，Qoder 内置浏览器自动化实测）；v1.0.4 起截图改用本机 Chrome（`--headless=new` + CDP `Page.captureScreenshot`，因内置浏览器窗口隐藏无法取帧）
 - 服务：`node scripts/serve.js` @ http://127.0.0.1:8000
-- 日期：2026-12-24，版本 v1.1.0（v1.0.1–v1.0.12 用例保留为回归历史；v1.0.13 用例 82 覆盖天地图卫星；v1.0.14 用例 83 覆盖腾讯卫星；v1.0.15 用例 85 覆盖全局全选、CSV 导出与图标移除；v1.0.16 用例 87–90 覆盖 CSV 备注拆列与 Actions 实跑；v1.1.0 用例 91–93 覆盖搜索定位、点击取坐标与默认单位平方米，用例 94 覆盖 v1.1.0 Actions 实跑）
+- 日期：2026-12-24，版本 v1.1.0（v1.0.1–v1.0.12 用例保留为回归历史；v1.0.13 用例 82 覆盖天地图卫星；v1.0.14 用例 83 覆盖腾讯卫星；v1.0.15 用例 85 覆盖全局全选、CSV 导出与图标移除；v1.0.16 用例 87–90 覆盖 CSV 备注拆列与 Actions 实跑；v1.1.0 用例 91–93 覆盖搜索定位、点击取坐标与默认单位平方米，用例 94 覆盖 v1.1.0 Actions 实跑，用例 95 覆盖 WSL 本地打包与 ACR 推送）
 
 > 说明：用例 1–44 是 v1.0.1 / v1.0.2 的历史记录；「白色光晕」「悬停提示层」「选中隐藏其他要素」「Esri 19 级封顶」「悬停 3 秒出卡」等行为已在 v1.0.3 变更；v1.0.3 用例 45–58 仍适用。v1.0.4 新增的注记来源改为三档下拉（原「地名标注」复选框，见用例 25 已废止）。v1.0.7 新增清空复位用例 71–72；v1.0.9 天地图 tk 改为本地 `config.js` 外置，用例 74 覆盖有/无配置两种情况；v1.0.14 底图下拉第五项为腾讯卫星图，注记来源对腾讯 / 天地图 / 高德底图仅「不显示」生效。
 
@@ -108,7 +108,9 @@
 | 92 | 点击取坐标 + GCJ-02 反算 + Esc / 清空 / 底图切换（v1.1.0） | 取坐标卡片显示 WGS84 经纬度并可复制；高德 / 腾讯底图反算 WGS84；Esc 顺序正确；清空移除标记；底图切换重绘标记 | 正式页（Esri 底图）：点「取坐标」后按钮变「取坐标中…」、`body.picking` 十字光标；地图点击 39.9,116.4 → 卡片显示经度 116.400000 / 纬度 39.900000 / 坐标系 WGS84，含「复制经纬度」按钮；切换到高德底图后模拟点击 `wgs84ToGcj02(116.4, 39.9)` = 116.406243, 39.901404 的点 → 反算结果为 116.4, 39.9（误差约 10⁻⁸ 米）；搜索标记与拾取标记切底图后仍存在且 WGS84 值不变；Esc 第一次退出取坐标（标记保留）、第二次清拾取标记、第三次清搜索标记、第四次取消地块选中；点「清空」后搜索标记 / 拾取标记 / 取坐标模式 / 文件全部清空；整合演示页桌面 1280×800 与手机 390×760 截图核对顶栏与卡片布局，无溢出 | 通过 |
 | 93 | 默认面积单位改为平方米（v1.1.0） | 清空 localStorage 后默认单位下拉与信息卡 / CSV 均为平方米，切换其他单位后记忆 | 清除 `kmlUnit` 后刷新正式页：`state.unit='m2'`、面积单位下拉选中「平方米」、选项顺序为平方米 / 公顷 / 亩 / 平方公里；上传 `test/sample.kml` 点击地块A：信息卡面积显示「23,758,158.2 平方米」；`buildCsv()` 表头含「面积(平方米)、面积(当前单位)、面积单位」，该行面积(当前单位)=23758158.20、面积单位=平方米；切换单位仍写入 `localStorage.kmlUnit`（旧用户已记住的单位不受影响） | 通过 |
 
-| 94 | v1.1.0 Actions 实跑与 ACR 推送 | 推送 main + tag v1.1.0 后构建成功，产出 v1.1.0 与 latest | main `986b109..5c6ef29`，annotated tag v1.1.0 触发 run 51508979665（Build and Push to ACR #6，对比 v1.0.16 为 31s），页面状态 completed successfully；工作流 build-push 步骤按 metadata-action 标签推送 `kml-viewer:v1.1.0` 与 `kml-viewer:latest`（ACR 为私有仓库，本机无拉取凭据，未单独回读 digest） | 通过 |
+| 94 | v1.1.0 Actions 实跑与 ACR 推送 | 推送 main + tag v1.1.0 后构建成功，产出 v1.1.0 与 latest | main `986b109..5c6ef29`，annotated tag v1.1.0 触发 run 51508979665（Build and Push to ACR #6，对比 v1.0.16 为 31s），页面状态 completed successfully；工作流 build-push 步骤按 metadata-action 标签推送 `kml-viewer:v1.1.0` 与 `kml-viewer:latest`（后续 WSL 本地推送覆盖同名标签，最终 digest 见用例 95） | 通过 |
+
+| 95 | WSL 本地打包并推送 ACR（v1.1.0） | WSL Docker 构建镜像、容器可访问、`v1.1.0` / `latest` 推送到 ACR 并回读 digest | WSL Ubuntu 22.04（Docker 29.8.1，overlayfs）在 `/mnt/e/app/mkltool` 构建：首次 `docker build` 产出带 attestation 的 manifest list，推 ACR 报 `unknown manifest class for application/vnd.oci.empty.v1+json`；改用 `docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load` 重建后推送成功。镜像标签 `org.opencontainers.image.version=1.1.0`、约 71 MB；本地起容器映射 18080→80：首页 HTTP 200、标题含 v1.1.0、含 `search-input` 与 `btn-pick`、`static/js/app.js` 含 `parseCoordInput`、`/config.js` 93 字节、`index.html` 返回 `Cache-Control: no-cache`。ACR 回读：`v1.1.0` 与 `latest` 同一 digest `sha256:e30b813a6c0cb976faf67260fe1d40ea1e7bb0b7c83d54fffbbbafe7caf809c5`，媒体类型 `application/vnd.oci.image.manifest.v1+json`（无 attestation）；`build.sh` / `build.ps1` 已补 `--provenance=false --sbom=false` | 通过 |
 
 ## 数值核对方式
 
